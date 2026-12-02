@@ -14,11 +14,32 @@ type Request struct {
 
 // Response represents an MCP JSON-RPC 2.0 response to the client.
 // Contains either a result or an error, never both.
+//
+// It is encoded by MarshalJSON, not by these struct tags: JSON-RPC 2.0
+// requires "result" on every successful response, even when it is null, and
+// a plain `omitempty` dropped a nil result, which strict clients reject.
 type Response struct {
 	JSONRPC string     `json:"jsonrpc"` // Always "2.0"
 	ID      any        `json:"id"`      // Matching request ID
 	Result  any        `json:"result,omitempty"`
 	Error   *RespError `json:"error,omitempty"`
+}
+
+// MarshalJSON encodes the response with exactly one of "result" (null when
+// Result is nil) or "error"; "id" is always present (null when unknown).
+func (r Response) MarshalJSON() ([]byte, error) {
+	if r.Error != nil {
+		return json.Marshal(struct {
+			JSONRPC string     `json:"jsonrpc"`
+			ID      any        `json:"id"`
+			Error   *RespError `json:"error"`
+		}{r.JSONRPC, r.ID, r.Error})
+	}
+	return json.Marshal(struct {
+		JSONRPC string `json:"jsonrpc"`
+		ID      any    `json:"id"`
+		Result  any    `json:"result"`
+	}{r.JSONRPC, r.ID, r.Result})
 }
 
 // RespError represents a JSON-RPC error with code and message.

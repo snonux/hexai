@@ -13,11 +13,39 @@ type Request struct {
 }
 
 // Response represents a JSON-RPC 2.0 response message.
+//
+// It is encoded by MarshalJSON, not by these struct tags: JSON-RPC 2.0
+// requires "result" on every successful response, even when it is null
+// (shutdown, empty code actions, ...), and forbids it on an error response.
+// A plain `omitempty` dropped a nil result, and strict clients such as Helix
+// rejected `{"jsonrpc":"2.0","id":1}` as unparseable and closed the server.
 type Response struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
 	Result  any             `json:"result,omitempty"`
 	Error   *RespError      `json:"error,omitempty"`
+}
+
+// MarshalJSON encodes the response with exactly one of "result" (null when
+// Result is nil) or "error", and always an "id" (null when unknown, as the
+// spec requires for errors on unparseable requests).
+func (r Response) MarshalJSON() ([]byte, error) {
+	id := r.ID
+	if len(id) == 0 {
+		id = json.RawMessage("null")
+	}
+	if r.Error != nil {
+		return json.Marshal(struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id"`
+			Error   *RespError      `json:"error"`
+		}{r.JSONRPC, id, r.Error})
+	}
+	return json.Marshal(struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Result  any             `json:"result"`
+	}{r.JSONRPC, id, r.Result})
 }
 
 // RespError represents the error object in a JSON-RPC 2.0 response.
