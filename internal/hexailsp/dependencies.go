@@ -4,13 +4,13 @@ import (
 	"context"
 	"log"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/ignore"
-	"github.com/snonux/hexai/internal/llm"
-	"github.com/snonux/hexai/internal/llmutils"
-	"github.com/snonux/hexai/internal/logging"
-	"github.com/snonux/hexai/internal/lsp"
-	"github.com/snonux/hexai/internal/runtimeconfig"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/ignore"
+	"git.buetow.org/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/llmutils"
+	"git.buetow.org/hexai/internal/logging"
+	"git.buetow.org/hexai/internal/lsp"
+	"git.buetow.org/hexai/internal/runtimeconfig"
 )
 
 type configLoader func(context.Context, *log.Logger, appconfig.LoadOptions) appconfig.App

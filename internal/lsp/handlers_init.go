@@ -3,8 +3,8 @@
 package lsp
 
 import (
-	"github.com/snonux/hexai/internal"
-	"github.com/snonux/hexai/internal/logging"
+	"git.buetow.org/hexai/internal"
+	"git.buetow.org/hexai/internal/logging"
 )
 
 func (s *Server) handleInitialize(req Request) {

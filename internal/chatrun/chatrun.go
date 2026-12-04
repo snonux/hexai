@@ -22,8 +22,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/snonux/hexai/internal/llm"
-	"github.com/snonux/hexai/internal/stats"
+	"git.buetow.org/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/stats"
 )
 
 // Chatter is the minimal client capability Invoke needs: a single Chat call.

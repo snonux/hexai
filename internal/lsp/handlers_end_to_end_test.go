@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	tut "github.com/snonux/hexai/internal/testutil"
+	tut "git.buetow.org/hexai/internal/testutil"
 )
 
 // captureResponse decodes a single LSP Response from the server's output buffer.

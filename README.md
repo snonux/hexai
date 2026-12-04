@@ -29,11 +29,11 @@ The built-in default is Ollama Cloud; the guide also covers local setup.
 With Go 1.26 or newer:
 
 ```sh
-go install github.com/snonux/hexai/cmd/hexai-lsp-server@latest
-go install github.com/snonux/hexai/cmd/hexai-tmux-action@latest
-go install github.com/snonux/hexai/cmd/hexai@latest
-go install github.com/snonux/hexai/cmd/ask@latest
-go install github.com/snonux/hexai/cmd/nask@latest
+go install git.buetow.org/hexai/cmd/hexai-lsp-server@latest
+go install git.buetow.org/hexai/cmd/hexai-tmux-action@latest
+go install git.buetow.org/hexai/cmd/hexai@latest
+go install git.buetow.org/hexai/cmd/ask@latest
+go install git.buetow.org/hexai/cmd/nask@latest
 ```
 
 `nask` runs `ask na`: for example, `nask list` lists project tasks without

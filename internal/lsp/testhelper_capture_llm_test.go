@@ -3,7 +3,7 @@ package lsp
 import (
 	"context"
 
-	"github.com/snonux/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/llm"
 )
 
 // captureLLM captures messages sent to Chat for assertions.

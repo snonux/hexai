@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/llm"
 )
 
 // simpleClient implements only Chatter (no streaming).

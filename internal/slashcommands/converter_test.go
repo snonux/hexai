@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/hexai/internal/promptstore"
+	"git.buetow.org/hexai/internal/promptstore"
 )
 
 func TestConvertPromptToMarkdown_MinimalPrompt(t *testing.T) {

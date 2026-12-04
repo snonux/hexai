@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/snonux/hexai/internal"
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/hexaimcp"
+	"git.buetow.org/hexai/internal"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/hexaimcp"
 )
 
 // buildOverrides constructs MCPOverrides from parsed CLI options.

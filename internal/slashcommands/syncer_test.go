@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/promptstore"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/promptstore"
 )
 
 func TestNewSyncer_Disabled(t *testing.T) {

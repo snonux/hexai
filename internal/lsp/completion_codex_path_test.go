@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/snonux/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/llm"
 )
 
 // fakeCodeLLM implements both llm.Client and llm.CodeCompleter.

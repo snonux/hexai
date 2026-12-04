@@ -3,7 +3,7 @@ package lsp
 import (
 	"context"
 
-	"github.com/snonux/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/llm"
 )
 
 // countingLLM counts Chat calls; minimal implementation for tests that need

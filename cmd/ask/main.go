@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/snonux/hexai/internal/askcmd"
+	"git.buetow.org/hexai/internal/askcmd"
 )
 
 func main() {

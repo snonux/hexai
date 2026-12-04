@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/hexai/internal/askcli"
+	"git.buetow.org/hexai/internal/askcli"
 )
 
 func TestMain_WiresDispatcher(t *testing.T) {

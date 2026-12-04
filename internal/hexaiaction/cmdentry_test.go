@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/hexai/internal/tmux"
+	"git.buetow.org/hexai/internal/tmux"
 )
 
 // tmux-only flow: decision helpers removed.

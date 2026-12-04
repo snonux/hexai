@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/llm"
-	"github.com/snonux/hexai/internal/stats"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/stats"
 )
 
 type recordingCLIStatusSink struct {

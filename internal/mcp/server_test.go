@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/hexai/internal/promptstore"
+	"git.buetow.org/hexai/internal/promptstore"
 )
 
 // mockPromptStore implements PromptStore for testing

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/snonux/hexai/internal/textutil"
+	"git.buetow.org/hexai/internal/textutil"
 )
 
 // PromptStore defines the interface for prompt storage operations.

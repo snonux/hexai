@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/ignore"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/ignore"
 )
 
 // newIgnoreTestServer creates a Server with an ignore checker configured

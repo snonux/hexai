@@ -5,7 +5,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/snonux/hexai/internal/textutil"
+	"git.buetow.org/hexai/internal/textutil"
 )
 
 // ParseInput splits raw stdin into optional diagnostics and selection/code.

@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/snonux/hexai/internal/promptstore"
+	"git.buetow.org/hexai/internal/promptstore"
 )
 
 // ConvertPromptToMarkdown converts an MCP prompt to slash command Markdown.

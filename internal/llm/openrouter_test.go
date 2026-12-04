@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/hexai/internal/logging"
+	"git.buetow.org/hexai/internal/logging"
 )
 
 func TestOpenRouter_Chat_SendsHeadersAndBody(t *testing.T) {

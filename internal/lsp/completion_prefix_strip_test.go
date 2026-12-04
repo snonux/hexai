@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	tut "github.com/snonux/hexai/internal/testutil"
+	tut "git.buetow.org/hexai/internal/testutil"
 )
 
 func TestStripDuplicateGeneralPrefix_ExactOverlap(t *testing.T) {

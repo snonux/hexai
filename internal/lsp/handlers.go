@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/snonux/hexai/internal/logging"
+	"git.buetow.org/hexai/internal/logging"
 )
 
 func (s *Server) handle(req Request) {

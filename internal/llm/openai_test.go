@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/hexai/internal/logging"
+	"git.buetow.org/hexai/internal/logging"
 )
 
 func TestOpenAIChatSuccess(t *testing.T) {

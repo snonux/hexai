@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/llmutils"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/llmutils"
 )
 
 func newTestServer() *Server {

@@ -5,7 +5,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/snonux/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/appconfig"
 )
 
 type fakeProg struct {

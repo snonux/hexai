@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/snonux/hexai/internal/logging"
+	"git.buetow.org/hexai/internal/logging"
 )
 
 // small helper to keep return type consistent

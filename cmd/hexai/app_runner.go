@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/snonux/hexai/internal"
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/hexaicli"
+	"git.buetow.org/hexai/internal"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/hexaicli"
 )
 
 type configLoader func(string) appconfig.App

@@ -7,7 +7,7 @@ import (
 	"log"
 	"testing"
 
-	"github.com/snonux/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/appconfig"
 )
 
 func TestShouldSuppressForChatTriggerEOL_CustomConfig(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/hexai/internal/logging"
+	"git.buetow.org/hexai/internal/logging"
 )
 
 func (s *Server) handleDidOpen(req Request) {

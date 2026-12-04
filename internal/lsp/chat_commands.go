@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/snonux/hexai/internal/runtimeconfig"
+	"git.buetow.org/hexai/internal/runtimeconfig"
 )
 
 type chatCommandResult struct {

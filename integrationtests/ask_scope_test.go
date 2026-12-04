@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/hexai/internal/askcli"
+	"git.buetow.org/hexai/internal/askcli"
 )
 
 func scopedAskArgs(scopePrefix string, args ...string) []string {

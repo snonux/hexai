@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/llm"
 )
 
 // capDoer captures last LLM messages for assertions.

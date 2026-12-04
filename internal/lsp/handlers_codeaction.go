@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/gotest"
-	"github.com/snonux/hexai/internal/llm"
-	"github.com/snonux/hexai/internal/logging"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/gotest"
+	"git.buetow.org/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/logging"
 )
 
 type codeActionPayload struct {

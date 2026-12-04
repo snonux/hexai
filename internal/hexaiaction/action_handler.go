@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"sync"
 
-	"github.com/snonux/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/appconfig"
 )
 
 type actionRequest struct {

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/appconfig"
 )
 
 func TestMain_Version(t *testing.T) {

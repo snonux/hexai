@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	tut "github.com/snonux/hexai/internal/testutil"
+	tut "git.buetow.org/hexai/internal/testutil"
 )
 
 func TestBuildDocumentCodeAction_AndResolve(t *testing.T) {

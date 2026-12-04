@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/hexai/internal/filelock"
+	"git.buetow.org/hexai/internal/filelock"
 )
 
 type lockResult struct {

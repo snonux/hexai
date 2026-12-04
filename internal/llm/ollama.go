@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/llm/policy"
-	"github.com/snonux/hexai/internal/logging"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/llm/policy"
+	"git.buetow.org/hexai/internal/logging"
 )
 
 // ollamaClient implements Client against a local Ollama server or Ollama Cloud.

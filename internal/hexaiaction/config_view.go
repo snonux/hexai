@@ -1,6 +1,6 @@
 package hexaiaction
 
-import "github.com/snonux/hexai/internal/appconfig"
+import "git.buetow.org/hexai/internal/appconfig"
 
 // actionConfig narrows dependencies to the config sections needed by actions.
 type actionConfig interface {

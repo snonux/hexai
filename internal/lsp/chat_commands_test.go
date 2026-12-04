@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/runtimeconfig"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/runtimeconfig"
 )
 
 func TestFormatReloadSummary(t *testing.T) {

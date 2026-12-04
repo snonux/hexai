@@ -5,7 +5,7 @@ import (
 	"context"
 	"io"
 
-	"github.com/snonux/hexai/internal/editor"
+	"git.buetow.org/hexai/internal/editor"
 )
 
 // editorCapture opens the user's editor on a temporary file pre-filled with

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/snonux/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/llm"
 )
 
 type fakeLLM struct {

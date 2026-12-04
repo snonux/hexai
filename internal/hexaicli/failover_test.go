@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/llm"
-	"github.com/snonux/hexai/internal/llmutils"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/llmutils"
 )
 
 type cliFailoverClient struct {

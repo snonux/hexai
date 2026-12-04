@@ -8,7 +8,7 @@ import (
 	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/snonux/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/appconfig"
 )
 
 // item implements list.Item; custom is non-nil when the entry is a custom

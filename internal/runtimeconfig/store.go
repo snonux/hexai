@@ -10,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/snonux/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/appconfig"
 )
 
 // Change captures a single configuration delta.

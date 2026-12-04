@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/hexai/internal/llm"
-	"github.com/snonux/hexai/internal/logging"
+	"git.buetow.org/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/logging"
 )
 
 // --- in-editor chat (";C ...") ---

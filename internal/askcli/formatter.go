@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/snonux/hexai/internal/termprint"
+	"git.buetow.org/hexai/internal/termprint"
 )
 
 // FormatTaskList renders a table of tasks using the terminal's width when possible.

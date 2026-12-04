@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/hexai/internal"
-	"github.com/snonux/hexai/internal/hexaimcp"
+	"git.buetow.org/hexai/internal"
+	"git.buetow.org/hexai/internal/hexaimcp"
 )
 
 // The deprecation banner is unconditional: it must reach stderr on every

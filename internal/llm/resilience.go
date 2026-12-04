@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/hexai/internal/llm/policy"
-	"github.com/snonux/hexai/internal/logging"
+	"git.buetow.org/hexai/internal/llm/policy"
+	"git.buetow.org/hexai/internal/logging"
 )
 
 // errCircuitOpen is returned when the shared circuit breaker is open and is

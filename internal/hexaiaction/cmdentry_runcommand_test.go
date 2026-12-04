@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/snonux/hexai/internal/tmux"
+	"git.buetow.org/hexai/internal/tmux"
 )
 
 func TestRunCommand_UIChild(t *testing.T) {

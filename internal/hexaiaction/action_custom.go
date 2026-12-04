@@ -3,7 +3,7 @@ package hexaiaction
 import (
 	"context"
 
-	"github.com/snonux/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/appconfig"
 )
 
 func init() {

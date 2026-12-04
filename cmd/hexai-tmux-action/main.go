@@ -8,8 +8,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/hexaiaction"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/hexaiaction"
 )
 
 // actionRunner is the dependency that performs the tmux action. Production

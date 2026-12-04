@@ -12,13 +12,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/chatrun"
-	"github.com/snonux/hexai/internal/llm"
-	"github.com/snonux/hexai/internal/llmutils"
-	"github.com/snonux/hexai/internal/logging"
-	"github.com/snonux/hexai/internal/stats"
-	"github.com/snonux/hexai/internal/termprint"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/chatrun"
+	"git.buetow.org/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/llmutils"
+	"git.buetow.org/hexai/internal/logging"
+	"git.buetow.org/hexai/internal/stats"
+	"git.buetow.org/hexai/internal/termprint"
 )
 
 type requestArgs struct {

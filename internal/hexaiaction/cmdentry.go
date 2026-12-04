@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/snonux/hexai/internal/llm"
-	"github.com/snonux/hexai/internal/tmux"
+	"git.buetow.org/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/tmux"
 )
 
 // Options configures the command-line orchestration for hexai-tmux-action.

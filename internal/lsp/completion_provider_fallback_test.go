@@ -6,7 +6,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/snonux/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/llm"
 )
 
 // fakeCompleterErr implements both Client and CodeCompleter; CodeCompletion errors,

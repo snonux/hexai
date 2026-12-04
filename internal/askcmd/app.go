@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/snonux/hexai/internal/askcli"
+	"git.buetow.org/hexai/internal/askcli"
 )
 
 // dispatcher is the minimal interface runMain depends on; it matches

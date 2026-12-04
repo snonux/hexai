@@ -8,13 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/editor"
-	"github.com/snonux/hexai/internal/llm"
-	"github.com/snonux/hexai/internal/llmutils"
-	"github.com/snonux/hexai/internal/logging"
-	"github.com/snonux/hexai/internal/stats"
-	"github.com/snonux/hexai/internal/tmux"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/editor"
+	"git.buetow.org/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/llmutils"
+	"git.buetow.org/hexai/internal/logging"
+	"git.buetow.org/hexai/internal/stats"
+	"git.buetow.org/hexai/internal/tmux"
 )
 
 // requireInput validates that input selection is not empty.

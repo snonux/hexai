@@ -7,10 +7,10 @@ import (
 	"log"
 	"testing"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/llm"
-	"github.com/snonux/hexai/internal/lsp"
-	"github.com/snonux/hexai/internal/runtimeconfig"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/lsp"
+	"git.buetow.org/hexai/internal/runtimeconfig"
 )
 
 type recRunner struct{ ran bool }

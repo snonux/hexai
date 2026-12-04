@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/hexai/internal/askcli"
+	"git.buetow.org/hexai/internal/askcli"
 )
 
 // repoRoot is set in TestMain before any test runs.

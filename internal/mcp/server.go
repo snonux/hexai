@@ -11,8 +11,8 @@ import (
 	"log"
 	"sync"
 
-	"github.com/snonux/hexai/internal"
-	"github.com/snonux/hexai/internal/promptstore"
+	"git.buetow.org/hexai/internal"
+	"git.buetow.org/hexai/internal/promptstore"
 )
 
 // SlashCommandSyncer is the minimal sync contract the MCP server depends on.

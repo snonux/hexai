@@ -4,10 +4,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/llm"
-	"github.com/snonux/hexai/internal/llmutils"
-	"github.com/snonux/hexai/internal/logging"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/llmutils"
+	"git.buetow.org/hexai/internal/logging"
 )
 
 type llmClientBuilder func(appconfig.App, string, string) (llm.Client, error)

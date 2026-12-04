@@ -10,8 +10,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/snonux/hexai/internal/filelock"
-	"github.com/snonux/hexai/internal/stats"
+	"git.buetow.org/hexai/internal/filelock"
+	"git.buetow.org/hexai/internal/stats"
 )
 
 const (

@@ -11,13 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/ignore"
-	"github.com/snonux/hexai/internal/llm"
-	"github.com/snonux/hexai/internal/logging"
-	"github.com/snonux/hexai/internal/lsp"
-	"github.com/snonux/hexai/internal/stats"
-	tmx "github.com/snonux/hexai/internal/tmux"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/ignore"
+	"git.buetow.org/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/logging"
+	"git.buetow.org/hexai/internal/lsp"
+	"git.buetow.org/hexai/internal/stats"
+	tmx "git.buetow.org/hexai/internal/tmux"
 )
 
 // ServerRunner is the minimal interface satisfied by lsp.Server.

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/hexai/internal/hexaiaction"
+	"git.buetow.org/hexai/internal/hexaiaction"
 )
 
 func TestRun_DelegatesToRunCommand(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/snonux/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/llm"
 )
 
 type fakeCompleterOk struct{}

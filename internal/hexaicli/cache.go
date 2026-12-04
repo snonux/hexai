@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/snonux/hexai/internal/llm"
-	"github.com/snonux/hexai/internal/stats"
+	"git.buetow.org/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/stats"
 )
 
 const cliResponseCacheTTL = 24 * time.Hour

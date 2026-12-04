@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/hexai/internal/llm/policy"
-	"github.com/snonux/hexai/internal/logging"
+	"git.buetow.org/hexai/internal/llm/policy"
+	"git.buetow.org/hexai/internal/logging"
 )
 
 // anthropicClient implements Client against Anthropic's Messages API.

@@ -67,11 +67,11 @@ Hexai ships four maintained programs. Install only the ones you need:
 Use Go 1.26 or newer, matching this repository's `go.mod`.
 
 ```sh
-go install github.com/snonux/hexai/cmd/hexai@latest
-go install github.com/snonux/hexai/cmd/hexai-lsp-server@latest
-go install github.com/snonux/hexai/cmd/hexai-tmux-action@latest
-go install github.com/snonux/hexai/cmd/ask@latest
-go install github.com/snonux/hexai/cmd/nask@latest
+go install git.buetow.org/hexai/cmd/hexai@latest
+go install git.buetow.org/hexai/cmd/hexai-lsp-server@latest
+go install git.buetow.org/hexai/cmd/hexai-tmux-action@latest
+go install git.buetow.org/hexai/cmd/ask@latest
+go install git.buetow.org/hexai/cmd/nask@latest
 ```
 
 `go install` writes to `$GOBIN` when set, otherwise the `bin` directory in your
@@ -1504,7 +1504,7 @@ The normal `mage build` and `mage install` targets install the five maintained
 tools from chapter 1. They do **not** install this experimental binary.
 
 ```sh
-go install github.com/snonux/hexai/cmd/hexai-mcp-server@latest
+go install git.buetow.org/hexai/cmd/hexai-mcp-server@latest
 hexai-mcp-server --version
 ```
 
@@ -1870,7 +1870,7 @@ return store.Create(&promptstore.Prompt{
 })
 ```
 
-This uses `github.com/snonux/hexai/internal/promptstore`, so Go's `internal`
+This uses `git.buetow.org/hexai/internal/promptstore`, so Go's `internal`
 package rules prevent importing it from an unrelated external module.
 `NewJSONLStore` expects the resolved directory; expand `~` yourself. See
 [store types](../../internal/promptstore/types.go) and

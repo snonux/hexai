@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/hexai/internal/textutil"
+	"git.buetow.org/hexai/internal/textutil"
 )
 
 // baseFGToken is a placeholder inserted by status formatters wherever the

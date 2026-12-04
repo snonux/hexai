@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/llm"
 )
 
 // timeLLM records the time when Chat is invoked.

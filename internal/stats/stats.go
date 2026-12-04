@@ -17,7 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/snonux/hexai/internal/filelock"
+	"git.buetow.org/hexai/internal/filelock"
 )
 
 const (

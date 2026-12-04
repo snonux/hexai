@@ -4,8 +4,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/llm"
 )
 
 // CanonicalProvider normalizes provider names and defaults to ollama (Ollama

@@ -4,7 +4,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/snonux/hexai/internal/askcmd"
+	"git.buetow.org/hexai/internal/askcmd"
 )
 
 func main() {

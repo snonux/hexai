@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/hexai/internal/promptstore"
+	"git.buetow.org/hexai/internal/promptstore"
 )
 
 // handlePromptsList processes the prompts/list request.

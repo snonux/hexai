@@ -1,4 +1,4 @@
-module github.com/snonux/hexai
+module git.buetow.org/hexai
 
 go 1.26.0
 

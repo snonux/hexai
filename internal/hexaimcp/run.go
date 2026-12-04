@@ -10,10 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/mcp"
-	"github.com/snonux/hexai/internal/promptstore"
-	"github.com/snonux/hexai/internal/slashcommands"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/mcp"
+	"git.buetow.org/hexai/internal/promptstore"
+	"git.buetow.org/hexai/internal/slashcommands"
 )
 
 // MCPOverrides holds CLI flag values that override config settings.

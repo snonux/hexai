@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/hexai/internal/filelock"
+	"git.buetow.org/hexai/internal/filelock"
 )
 
 func TestUpdateAndSnapshot_Single(t *testing.T) {

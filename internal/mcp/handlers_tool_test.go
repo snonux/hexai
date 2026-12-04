@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/hexai/internal/promptstore"
+	"git.buetow.org/hexai/internal/promptstore"
 )
 
 func TestServer_ToolsList(t *testing.T) {

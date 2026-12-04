@@ -10,10 +10,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/llm"
-	"github.com/snonux/hexai/internal/logging"
-	"github.com/snonux/hexai/internal/lsp"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/logging"
+	"git.buetow.org/hexai/internal/lsp"
 )
 
 // TestMain registers all built-in LLM providers before tests run, mirroring

@@ -12,9 +12,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/snonux/hexai/internal"
-	"github.com/snonux/hexai/internal/appconfig"
-	"github.com/snonux/hexai/internal/hexailsp"
+	"git.buetow.org/hexai/internal"
+	"git.buetow.org/hexai/internal/appconfig"
+	"git.buetow.org/hexai/internal/hexailsp"
 )
 
 func main() {

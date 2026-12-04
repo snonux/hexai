@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/hexai/internal/llm/policy"
-	"github.com/snonux/hexai/internal/logging"
+	"git.buetow.org/hexai/internal/llm/policy"
+	"git.buetow.org/hexai/internal/logging"
 )
 
 // openAIClient implements Client against OpenAI's Chat Completions API.
