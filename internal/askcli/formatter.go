@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mattn/go-runewidth"
+
 	"git.buetow.org/hexai/internal/termprint"
 )
 
@@ -59,28 +61,32 @@ func taskListWidthsFor(tasks []TaskExport, aliases map[string]string, terminalWi
 	longestDescription := widths.Description
 	for _, t := range tasks {
 		widths.Urgency = max(widths.Urgency, len(fmt.Sprintf("%.1f", t.Urgency)))
-		widths.Priority = max(widths.Priority, len(t.Priority))
-		widths.ID = max(widths.ID, len(displayTaskAlias(t.UUID, aliases)))
-		widths.Status = max(widths.Status, len(t.Status))
+		widths.Priority = max(widths.Priority, runewidth.StringWidth(t.Priority))
+		widths.ID = max(widths.ID, runewidth.StringWidth(displayTaskAlias(t.UUID, aliases)))
+		widths.Status = max(widths.Status, runewidth.StringWidth(t.Status))
 		widths.Started = max(widths.Started, len(formatTaskStarted(t)))
-		widths.Tags = max(widths.Tags, len(formatTaskTags(t.Tags)))
-		longestDescription = max(longestDescription, len(oneLineDescription(t.Description)))
+		widths.Tags = max(widths.Tags, runewidth.StringWidth(formatTaskTags(t.Tags)))
+		longestDescription = max(longestDescription, runewidth.StringWidth(oneLineDescription(t.Description)))
 	}
 	widths.Description = taskListDescriptionWidth(widths, terminalWidth, longestDescription)
 	return widths
 }
 
 func writeTaskListHeader(b *strings.Builder, widths taskListWidths) {
-	fmt.Fprintf(
-		b, "%-*s | %-*s | %-*s | %-*s | %-*s | %-*s | %-*s\n",
-		widths.Urgency, "Urg",
-		widths.Priority, "Pri",
-		widths.ID, "ID",
-		widths.Status, "Status",
-		widths.Started, "Started",
-		widths.Tags, "Tags",
-		widths.Description, "Description",
-	)
+	writeTaskListCells(b, widths, [7]string{"Urg", "Pri", "ID", "Status", "Started", "Tags", "Description"})
+}
+
+// writeTaskListCells writes one table line, padding each cell to its column
+// width in terminal cells so wide or multi-byte runes keep columns aligned.
+func writeTaskListCells(b *strings.Builder, widths taskListWidths, cells [7]string) {
+	cols := [7]int{widths.Urgency, widths.Priority, widths.ID, widths.Status, widths.Started, widths.Tags, widths.Description}
+	for i, cell := range cells {
+		if i > 0 {
+			b.WriteString(" | ")
+		}
+		b.WriteString(runewidth.FillRight(cell, cols[i]))
+	}
+	b.WriteString("\n")
 }
 
 func writeTaskListSeparator(b *strings.Builder, widths taskListWidths) {
@@ -89,16 +95,15 @@ func writeTaskListSeparator(b *strings.Builder, widths taskListWidths) {
 }
 
 func writeTaskListRow(b *strings.Builder, widths taskListWidths, t TaskExport, aliases map[string]string) {
-	fmt.Fprintf(
-		b, "%-*s | %-*s | %-*s | %-*s | %-*s | %-*s | %-*s\n",
-		widths.Urgency, fmt.Sprintf("%.1f", t.Urgency),
-		widths.Priority, t.Priority,
-		widths.ID, displayTaskAlias(t.UUID, aliases),
-		widths.Status, t.Status,
-		widths.Started, formatTaskStarted(t),
-		widths.Tags, formatTaskTags(t.Tags),
-		widths.Description, formatTaskDescription(t.Description, widths.Description),
-	)
+	writeTaskListCells(b, widths, [7]string{
+		fmt.Sprintf("%.1f", t.Urgency),
+		t.Priority,
+		displayTaskAlias(t.UUID, aliases),
+		t.Status,
+		formatTaskStarted(t),
+		formatTaskTags(t.Tags),
+		formatTaskDescription(t.Description, widths.Description),
+	})
 }
 
 func formatTaskTags(tags []string) string {
@@ -110,13 +115,13 @@ func formatTaskTags(tags []string) string {
 
 func formatTaskDescription(desc string, width int) string {
 	desc = oneLineDescription(desc)
-	if width <= 0 || len(desc) <= width {
+	if width <= 0 || runewidth.StringWidth(desc) <= width {
 		return desc
 	}
 	if width <= 3 {
-		return desc[:width]
+		return runewidth.Truncate(desc, width, "")
 	}
-	return desc[:width-3] + "..."
+	return runewidth.Truncate(desc, width, "...")
 }
 
 // newlineRun matches a run of one or more line breaks together with any inline

@@ -1,7 +1,6 @@
 package askcli
 
 import (
-	"bytes"
 	"context"
 	"io"
 )
@@ -16,8 +15,7 @@ func (d *Dispatcher) handleDelete(ctx context.Context, args []string, stdin io.R
 		writeInfoError(stderr, err)
 		return code, nil
 	}
-	var outBuf bytes.Buffer
-	code, err = d.runner.Run(ctx, []string{"uuid:" + resolved.UUID, "delete"}, stdin, &outBuf, io.Discard)
+	code, err = d.runWriteStep(ctx, []string{"uuid:" + resolved.UUID, "delete"}, stdin, stderr, false)
 	if code != 0 {
 		return code, err
 	}

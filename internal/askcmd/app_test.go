@@ -122,3 +122,14 @@ func TestRunMain_PrintsErrorAndPropagatesExitCode(t *testing.T) {
 		t.Fatalf("stderr missing error text: %q", stderr.String())
 	}
 }
+
+func TestInterruptContext_CancelledByParentAndStop(t *testing.T) {
+	parent, cancel := context.WithCancel(context.Background())
+	ctx, stop := interruptContext(parent)
+	defer stop()
+	cancel()
+	<-ctx.Done()
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatalf("ctx.Err() = %v, want context.Canceled", ctx.Err())
+	}
+}

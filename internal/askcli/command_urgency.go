@@ -11,7 +11,8 @@ import (
 func (d *Dispatcher) handleUrgency(ctx context.Context, args []string, stdout, stderr io.Writer) (int, error) {
 	_ = args
 	var outBuf bytes.Buffer
-	code, err := d.runner.Run(ctx, []string{"export"}, nil, &outBuf, stderr)
+	// Urgency only ranks open work; completed and deleted tasks would drown it.
+	code, err := d.runner.Run(ctx, []string{"status:pending", "export"}, nil, &outBuf, stderr)
 	if code != 0 {
 		return code, err
 	}

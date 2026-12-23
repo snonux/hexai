@@ -82,7 +82,7 @@ func TestHandleUrgency_PassesCorrectArgs(t *testing.T) {
 	if _, err := d.Dispatch(context.Background(), []string{"urgency"}, nil, &stdout, &stderr); err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
-	if len(capturedArgs) != 1 || capturedArgs[0] != "export" {
-		t.Fatalf("capturedArgs = %v, want [export]", capturedArgs)
+	if len(capturedArgs) != 2 || capturedArgs[0] != "status:pending" || capturedArgs[1] != "export" {
+		t.Fatalf("capturedArgs = %v, want [status:pending export]", capturedArgs)
 	}
 }

@@ -6,6 +6,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/mattn/go-runewidth"
 
 	"git.buetow.org/hexai/internal/textutil"
 )
@@ -85,28 +88,32 @@ func FormatGlobalStatusColored(globalReqs int64, globalRPM float64, globalIn, gl
 	tail := fmt.Sprintf(" | %s:%s %.1frpm %dr", scopeProvider, scopeModel, scopeRPM, scopeReqs)
 	// Respect max length when configured: drop tail if it would overflow
 	if ml := maxStatusLen(); ml > 0 {
-		if len(head) <= ml && len(head)+len(tail) > ml {
-			return head
-		}
-		if len(head) > ml {
+		headWidth := visibleStatusWidth(head)
+		if headWidth > ml {
 			return truncateStatus(head, ml)
+		}
+		if headWidth+visibleStatusWidth(tail) > ml {
+			return head
 		}
 	}
 	return head + tail
 }
 
+// humanWindow renders a stats window compactly: whole hours as "Nh", other
+// windows of at least a minute as "Nm", and shorter windows as "Ns".
 func humanWindow(d time.Duration) string {
 	if d <= 0 {
 		return "?"
 	}
 	mins := int(d.Minutes())
-	if mins%60 == 0 {
+	switch {
+	case mins == 0:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case mins%60 == 0:
 		return fmt.Sprintf("%dh", mins/60)
-	}
-	if mins >= 60 {
+	default:
 		return fmt.Sprintf("%dm", mins)
 	}
-	return fmt.Sprintf("%dm", mins)
 }
 
 // narrowEnabled returns true when HEXAI_TMUX_STATUS_NARROW is truthy (1/true/yes/on).
@@ -136,17 +143,75 @@ func maxStatusLen() int {
 	return n
 }
 
+// statusTokens lists the zero-width placeholders that applyTheme later
+// replaces with tmux style sequences.
+var statusTokens = []string{baseFGToken, arrowUpToken, arrowDownToken}
+
+// zeroWidthPrefixLen returns the byte length of a zero-width element at the
+// start of s (a placeholder token or a literal tmux "#[...]" style), or 0.
+func zeroWidthPrefixLen(s string) int {
+	for _, tok := range statusTokens {
+		if strings.HasPrefix(s, tok) {
+			return len(tok)
+		}
+	}
+	if strings.HasPrefix(s, "#[") {
+		if end := strings.IndexByte(s, ']'); end >= 0 {
+			return end + 1
+		}
+	}
+	return 0
+}
+
+// visibleStatusWidth returns the terminal cell width of s as tmux displays it:
+// placeholder tokens and style sequences take no space, and wide runes count
+// double.
+func visibleStatusWidth(s string) int {
+	width := 0
+	for s != "" {
+		if n := zeroWidthPrefixLen(s); n > 0 {
+			s = s[n:]
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s)
+		width += runewidth.RuneWidth(r)
+		s = s[size:]
+	}
+	return width
+}
+
+// truncateStatus shortens s to at most n visible cells, ending with "…" when
+// anything was cut. Placeholder tokens, style sequences and multi-byte runes
+// are never split.
 func truncateStatus(s string, n int) string {
 	if n <= 0 {
 		return ""
 	}
-	if len(s) <= n {
+	if visibleStatusWidth(s) <= n {
 		return s
 	}
-	if n <= 1 {
-		return s[:n]
+	limit, ellipsis := n-1, "…"
+	if n == 1 {
+		limit, ellipsis = 1, ""
 	}
-	return s[:n-1] + "…"
+	var b strings.Builder
+	width := 0
+	for s != "" {
+		if k := zeroWidthPrefixLen(s); k > 0 {
+			b.WriteString(s[:k])
+			s = s[k:]
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s)
+		rw := runewidth.RuneWidth(r)
+		if width+rw > limit {
+			break
+		}
+		width += rw
+		b.WriteString(s[:size])
+		s = s[size:]
+	}
+	return b.String() + ellipsis
 }
 
 // FormatLLMStartStatus renders a short colored heartbeat at start/initialize time.

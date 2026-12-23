@@ -32,6 +32,7 @@ func TestFishCompletion_IncludesCommandsAndExcludesExport(t *testing.T) {
 		"set selectors (command $ask_bin $scope_prefix complete-aliases 2>/dev/null)",
 		"case na no-agent 'proj:*'",
 		"set cache_key (string join ' ' $scope_prefix)",
+		`set cache_key "$PWD|$cache_key"`,
 		"complete -c ask -n '__ask_in_uuid_context' -a '(__ask_task_selectors)' -d 'Task selector'",
 		"complete -c ask -n '__ask_in_dep_uuid_context' -a '(__ask_task_selectors)' -d 'Task selector'",
 		"complete -c ask -n '__ask_in_add_dep_modifier_context' -a '(__ask_add_dependency_modifiers)' -d 'Task dependency'",

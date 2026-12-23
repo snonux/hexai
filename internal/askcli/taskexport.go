@@ -1,6 +1,7 @@
 package askcli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,9 +25,11 @@ type TaskExport struct {
 	} `json:"annotations"`
 }
 
-// ParseTaskExport decodes Taskwarrior JSON from the supplied reader.
+// ParseTaskExport decodes Taskwarrior JSON from the supplied reader. A
+// *bytes.Buffer (what every caller collects command output in) is decoded in
+// place without copying; its contents are consumed.
 func ParseTaskExport(r io.Reader) ([]TaskExport, error) {
-	data, err := io.ReadAll(r)
+	data, err := readTaskExportData(r)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read task export data: %w", err)
 	}
@@ -35,6 +38,15 @@ func ParseTaskExport(r io.Reader) ([]TaskExport, error) {
 		return nil, fmt.Errorf("failed to parse task export JSON: %w", err)
 	}
 	return tasks, nil
+}
+
+func readTaskExportData(r io.Reader) ([]byte, error) {
+	if buf, ok := r.(*bytes.Buffer); ok {
+		data := buf.Bytes()
+		buf.Reset()
+		return data, nil
+	}
+	return io.ReadAll(r)
 }
 
 type taskExportWithID struct {

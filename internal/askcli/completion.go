@@ -204,6 +204,8 @@ func writeFishTaskSelectorFunction(b *strings.Builder, binaryPath string) {
 	b.WriteString("    if test (count $scope_prefix) -gt 0\n")
 	b.WriteString("        set cache_key (string join ' ' $scope_prefix)\n")
 	b.WriteString("    end\n")
+	// The project (and so the alias set) depends on the working directory.
+	b.WriteString("    set cache_key \"$PWD|$cache_key\"\n")
 	b.WriteString("    set -l now (date +%s)\n")
 	b.WriteString("    if set -q __ask_task_selector_cache_until; and test $__ask_task_selector_cache_until -ge $now; and set -q __ask_task_selector_cache_key; and test \"$__ask_task_selector_cache_key\" = \"$cache_key\"\n")
 	b.WriteString("        printf '%s\\n' $__ask_task_selector_cache\n")

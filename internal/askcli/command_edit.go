@@ -1,7 +1,6 @@
 package askcli
 
 import (
-	"bytes"
 	"context"
 	"io"
 
@@ -54,8 +53,7 @@ func (d *Dispatcher) editTaskDescription(ctx context.Context, selector string, s
 		return 1, nil
 	}
 
-	var outBuf bytes.Buffer
-	code, err = d.runner.Run(ctx, []string{"uuid:" + resolved.UUID, "modify", description}, nil, &outBuf, io.Discard)
+	code, err = d.runWriteStep(ctx, []string{"uuid:" + resolved.UUID, "modify", description}, nil, stderr, false)
 	if code != 0 {
 		return code, err
 	}

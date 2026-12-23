@@ -86,8 +86,8 @@ func (d *Dispatcher) dispatchCommand(ctx context.Context, args []string, stdin i
 	subcommand := args[0]
 	entry, ok := commandRegistry.get(subcommand)
 	if !ok {
-		if infoArgs, redirected := d.redirectInfoVerb(ctx, args, stderr); redirected {
-			return d.dispatchCommand(ctx, infoArgs, stdin, stdout, stderr)
+		if infoArgs, tasks, redirected := d.redirectInfoVerb(ctx, args, stderr); redirected {
+			return d.showResolvedInfo(infoArgs, tasks, stdout, stderr)
 		}
 		if code, refused := d.rejectImplicitAdd(ctx, args, stderr); refused {
 			return code, nil
@@ -129,18 +129,19 @@ var implicitAddInfoVerbs = map[string]bool{
 // agents typing these several hundred times; each refusal cost a failed call
 // and a retry although the intent was never in doubt. A note on stderr names
 // the real subcommand, and trailing modifiers such as last:<n> are kept.
-// Anything else falls through to rejectImplicitAdd unchanged.
-func (d *Dispatcher) redirectInfoVerb(ctx context.Context, args []string, stderr io.Writer) ([]string, bool) {
+// Anything else falls through to rejectImplicitAdd unchanged. The exported
+// task is returned so the info output reuses it instead of exporting again.
+func (d *Dispatcher) redirectInfoVerb(ctx context.Context, args []string, stderr io.Writer) ([]string, []TaskExport, bool) {
 	if len(args) < 2 || !implicitAddInfoVerbs[args[0]] || !looksLikeTaskAlias(args[1]) {
-		return nil, false
+		return nil, nil, false
 	}
 	resolved, tasks, _, err := d.resolveTaskSelector(ctx, args[1], io.Discard)
 	if err != nil || len(tasks) == 0 {
-		return nil, false
+		return nil, nil, false
 	}
 	id := displayResolvedTaskID(resolved)
 	_, _ = fmt.Fprintf(stderr, "note: ask has no %q subcommand; showing ask info %s\n", args[0], id)
-	return append([]string{"info", args[1]}, args[2:]...), true
+	return append([]string{"info", args[1]}, args[2:]...), tasks, true
 }
 
 // rejectImplicitAdd reports whether the implicit-add fallback for an unknown

@@ -45,6 +45,23 @@ func (d *Dispatcher) handleInfo(ctx context.Context, args []string, stdout, stde
 		writeInfoError(stderr, err)
 		return code, nil
 	}
+	return d.writeTaskInfo(tasks, last, stdout, stderr)
+}
+
+// showResolvedInfo is handleInfo for a task the caller already exported, so
+// the redirect from "ask show <id>" does not export the same task twice.
+func (d *Dispatcher) showResolvedInfo(args []string, tasks []TaskExport, stdout, stderr io.Writer) (int, error) {
+	_, last, err := splitInfoLast(args)
+	if err != nil {
+		writeInfoError(stderr, err)
+		return 1, nil
+	}
+	return d.writeTaskInfo(tasks, last, stdout, stderr)
+}
+
+// writeTaskInfo prints tasks[0] as text (limited to the newest last
+// annotations when last > 0) or as JSON.
+func (d *Dispatcher) writeTaskInfo(tasks []TaskExport, last int, stdout, stderr io.Writer) (int, error) {
 	allUUIDs := append([]string{tasks[0].UUID}, tasks[0].Depends...)
 	aliases, err := d.aliasCache.withDefaults().ensureTaskAliasesForUUIDs(allUUIDs)
 	if err != nil {

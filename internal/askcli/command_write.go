@@ -35,14 +35,38 @@ func (d *Dispatcher) runTaskSteps(ctx context.Context, selector string, stdout, 
 		return code, nil
 	}
 	for _, step := range steps {
-		var outBuf bytes.Buffer
-		code, err = d.runner.Run(ctx, step.args(resolved), nil, &outBuf, io.Discard)
+		// Optional steps fail routinely (stopping a task that is not
+		// started), so their diagnostics stay quiet.
+		code, err = d.runWriteStep(ctx, step.args(resolved), nil, stderr, step.optional)
 		if code != 0 && !step.optional {
 			return code, err
 		}
 	}
 	_, _ = io.WriteString(stdout, FormatSuccess(displayResolvedTaskID(resolved)))
 	return 0, nil
+}
+
+// runWriteStep runs one modifying Taskwarrior command with its output
+// buffered, keeping the "ok <id>" contract on stdout clean. When the command
+// fails and quiet is false, Taskwarrior's diagnostics (stderr, or stdout when
+// stderr is empty) are copied to stderr so the failure is not silent.
+func (d *Dispatcher) runWriteStep(ctx context.Context, args []string, stdin io.Reader, stderr io.Writer, quiet bool) (int, error) {
+	var outBuf, errBuf bytes.Buffer
+	code, err := d.runner.Run(ctx, args, stdin, &outBuf, &errBuf)
+	if code == 0 || quiet {
+		return code, err
+	}
+	diag := errBuf.Bytes()
+	if len(bytes.TrimSpace(diag)) == 0 {
+		diag = outBuf.Bytes()
+	}
+	if len(bytes.TrimSpace(diag)) > 0 {
+		_, _ = stderr.Write(diag)
+		if !bytes.HasSuffix(diag, []byte("\n")) {
+			_, _ = io.WriteString(stderr, "\n")
+		}
+	}
+	return code, err
 }
 
 // withOptionalNote returns the steps for a state change that may carry a
@@ -110,8 +134,7 @@ func (d *Dispatcher) handleStart(ctx context.Context, args []string, stdout, std
 		return depCode, nil
 	}
 
-	var outBuf bytes.Buffer
-	code, err = d.runner.Run(ctx, []string{"uuid:" + resolved.UUID, "start"}, nil, &outBuf, io.Discard)
+	code, err = d.runWriteStep(ctx, []string{"uuid:" + resolved.UUID, "start"}, nil, stderr, false)
 	if code != 0 {
 		return code, err
 	}

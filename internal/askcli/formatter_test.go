@@ -5,6 +5,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/mattn/go-runewidth"
 )
 
 func unsetTestEnv(t *testing.T, key string) {
@@ -359,5 +362,36 @@ func TestFormatTaskInfo_ShowsDueDate(t *testing.T) {
 	task.Due = ""
 	if out := FormatTaskInfo(task, "0", nil); strings.Contains(out, "Due:") {
 		t.Fatalf("FormatTaskInfo must omit Due when there is none: %s", out)
+	}
+}
+
+func TestFormatTaskDescription_TruncatesByDisplayWidth(t *testing.T) {
+	got := formatTaskDescription("日本語のタスク説明です", 9)
+	if !utf8.ValidString(got) {
+		t.Fatalf("truncated description is not valid UTF-8: %q", got)
+	}
+	if w := runewidth.StringWidth(got); w > 9 {
+		t.Fatalf("width = %d, want <= 9 (%q)", w, got)
+	}
+	if !strings.HasSuffix(got, "...") {
+		t.Fatalf("want ellipsis, got %q", got)
+	}
+	if got := formatTaskDescription("äöü", 2); got != "äö" {
+		t.Fatalf("narrow truncation = %q, want äö", got)
+	}
+}
+
+func TestFormatTaskListForWidth_AlignsWideRunes(t *testing.T) {
+	tasks := []TaskExport{
+		{UUID: "u1", Description: "plain", Status: "pending", Tags: []string{"ü"}},
+		{UUID: "u2", Description: "日本", Status: "pending", Tags: []string{"tag"}},
+	}
+	out := FormatTaskListForWidth(tasks, map[string]string{"u1": "0", "u2": "1"}, 0)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	header := runewidth.StringWidth(lines[0])
+	for _, line := range lines[2:4] {
+		if w := runewidth.StringWidth(line); w != header {
+			t.Fatalf("row width %d != header width %d:\n%s", w, header, out)
+		}
 	}
 }
