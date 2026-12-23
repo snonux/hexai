@@ -31,6 +31,7 @@ func (s *recordingCLIStatusSink) SetGlobal(stats.Snapshot, string, string, float
 }
 
 func TestRunner_UsesInjectedDependencies(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	sink := &recordingCLIStatusSink{}
 	runner := &Runner{
 		loadConfig: func(context.Context, *log.Logger) appconfig.App {

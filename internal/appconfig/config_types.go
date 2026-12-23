@@ -246,7 +246,7 @@ type sectionIgnore struct {
 // sectionMCP configures the MCP server settings.
 type sectionMCP struct {
 	PromptsDir       string `toml:"prompts_dir"`
-	SlashCommandSync bool   `toml:"slashcommand_sync"`
+	SlashCommandSync *bool  `toml:"slashcommand_sync"`
 	SlashCommandDir  string `toml:"slashcommand_dir"`
 }
 

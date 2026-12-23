@@ -177,3 +177,25 @@ func TestOpenIO_InfileOutfile(t *testing.T) {
 		t.Fatalf("got %q", string(b))
 	}
 }
+
+func TestRunInTmuxParent_ForwardsConfigPath(t *testing.T) {
+	var gotArgv []string
+	runner := commandRunner{osExecutable: func() (string, error) { return "/bin/hexai-tmux-action", nil }}
+	runner.popupRun = func(_ tmux.PopupOpts, argv []string) error {
+		gotArgv = argv
+		for i := 0; i < len(argv)-1; i++ {
+			if argv[i] == "-outfile" {
+				_ = os.WriteFile(argv[i+1], []byte("ok"), 0o600)
+			}
+		}
+		return nil
+	}
+	ctx := WithConfigPath(context.Background(), "/tmp/custom.toml")
+	if err := runner.runInTmuxParent(ctx, strings.NewReader("in"), io.Discard, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(gotArgv, " ")
+	if !strings.Contains(joined, "-config /tmp/custom.toml") {
+		t.Fatalf("child argv missing -config: %v", gotArgv)
+	}
+}

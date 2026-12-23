@@ -142,6 +142,11 @@ func (r commandRunner) runInTmuxParent(ctx context.Context, stdin io.Reader, std
 		return err
 	}
 	argv := []string{exe, "-ui-child", "-infile", inPath, "-outfile", outPath}
+	if cfgPath := configPathFromContext(ctx); cfgPath != "" {
+		// The popup child is a fresh process: forward -config so it uses
+		// the same configuration as the parent.
+		argv = append(argv, "-config", cfgPath)
+	}
 	opts := tmux.PopupOpts{Target: target, Width: popupWidth, Height: popupHeight}
 	if err := r.popup(opts, argv); err != nil {
 		return err

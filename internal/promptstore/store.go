@@ -7,9 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
-	"time"
 
 	"git.buetow.org/hexai/internal/textutil"
 )
@@ -51,6 +49,10 @@ type JSONLStore struct {
 
 	// Backup settings
 	maxBackups int // Maximum number of backups to keep (0 = unlimited)
+
+	// cache holds the parsed user.jsonl, invalidated by modtime/size changes
+	// and by every write through the store.
+	cache userPromptCache
 }
 
 // NewJSONLStore creates a new JSONL-based prompt store.
@@ -70,7 +72,7 @@ func NewJSONLStore(dataDir string) (PromptStore, error) {
 	store := &JSONLStore{
 		dataDir:     dataDir,
 		readFileFn:  os.ReadFile,
-		writeFileFn: os.WriteFile,
+		writeFileFn: textutil.WriteFileAtomic,
 		maxBackups:  10, // Keep last 10 backups
 	}
 
@@ -147,23 +149,14 @@ func (s *JSONLStore) Create(prompt *Prompt) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// Backup before write
-	if err := s.backupUserPrompts(); err != nil {
-		return fmt.Errorf("backup failed: %w", err)
-	}
-
 	// Check if prompt already exists in built-ins
-	isBuiltIn, err := s.isBuiltInPrompt(prompt.Name)
-	if err != nil {
-		return fmt.Errorf("check built-in prompts: %w", err)
-	}
-	if isBuiltIn {
+	if s.isBuiltInPrompt(prompt.Name) {
 		return fmt.Errorf("prompt already exists: %s (choose a different name)", prompt.Name)
 	}
 
 	// Check if prompt already exists in user prompts
-	userPrompts, err := s.loadPromptsFromFile("user.jsonl")
-	if err != nil && !os.IsNotExist(err) {
+	userPrompts, err := s.loadUserPrompts()
+	if err != nil {
 		return fmt.Errorf("load user prompts: %w", err)
 	}
 	for _, p := range userPrompts {
@@ -172,26 +165,9 @@ func (s *JSONLStore) Create(prompt *Prompt) error {
 		}
 	}
 
-	// Append to user.jsonl
-	userPath := filepath.Join(s.dataDir, "user.jsonl")
-	data, err := json.Marshal(prompt)
-	if err != nil {
-		return fmt.Errorf("marshal prompt: %w", err)
-	}
-	data = append(data, '\n')
-
-	f, err := os.OpenFile(userPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return fmt.Errorf("open user.jsonl: %w", err)
-	}
-	defer func() { _ = f.Close() }() // best-effort on error paths
-
-	if _, err := f.Write(data); err != nil {
-		return fmt.Errorf("write user.jsonl: %w", err)
-	}
-
-	// Check Close error to catch deferred-write failures (e.g. disk full).
-	return f.Close()
+	// Rewrite atomically; back up only once the write is known to be valid.
+	updated := append(append([]Prompt(nil), userPrompts...), *prompt)
+	return s.backupAndWrite(updated)
 }
 
 // Update modifies an existing prompt in user.jsonl.
@@ -202,24 +178,16 @@ func (s *JSONLStore) Update(prompt *Prompt) error {
 	defer s.mu.Unlock()
 
 	// Check if this is a built-in prompt (cannot be updated)
-	isBuiltIn, err := s.isBuiltInPrompt(prompt.Name)
-	if err != nil {
-		return fmt.Errorf("check built-in prompts: %w", err)
-	}
-	if isBuiltIn {
+	if s.isBuiltInPrompt(prompt.Name) {
 		return fmt.Errorf("cannot update built-in prompt: %s (create a new prompt with a different name instead)", prompt.Name)
 	}
 
-	// Backup before write
-	if err := s.backupUserPrompts(); err != nil {
-		return fmt.Errorf("backup failed: %w", err)
-	}
-
-	// Load user prompts
-	userPrompts, err := s.loadPromptsFromFile("user.jsonl")
-	if err != nil && !os.IsNotExist(err) {
+	// Load user prompts (copied: the cached slice must not be mutated)
+	cached, err := s.loadUserPrompts()
+	if err != nil {
 		return err
 	}
+	userPrompts := append([]Prompt(nil), cached...)
 
 	// Find and update prompt
 	found := false
@@ -235,8 +203,7 @@ func (s *JSONLStore) Update(prompt *Prompt) error {
 		return fmt.Errorf("prompt not found in user.jsonl: %s", prompt.Name)
 	}
 
-	// Rewrite user.jsonl
-	return s.writePromptsToFile("user.jsonl", userPrompts)
+	return s.backupAndWrite(userPrompts)
 }
 
 // Delete removes a prompt from user.jsonl.
@@ -246,22 +213,13 @@ func (s *JSONLStore) Delete(name string) error {
 	defer s.mu.Unlock()
 
 	// Check if this is a built-in prompt (cannot be deleted)
-	isBuiltIn, err := s.isBuiltInPrompt(name)
-	if err != nil {
-		return fmt.Errorf("check built-in prompts: %w", err)
-	}
-	if isBuiltIn {
+	if s.isBuiltInPrompt(name) {
 		return fmt.Errorf("cannot delete built-in prompt: %s", name)
 	}
 
-	// Backup before write
-	if err := s.backupUserPrompts(); err != nil {
-		return fmt.Errorf("backup failed: %w", err)
-	}
-
 	// Load user prompts
-	userPrompts, err := s.loadPromptsFromFile("user.jsonl")
-	if err != nil && !os.IsNotExist(err) {
+	userPrompts, err := s.loadUserPrompts()
+	if err != nil {
 		return err
 	}
 
@@ -280,8 +238,7 @@ func (s *JSONLStore) Delete(name string) error {
 		return fmt.Errorf("prompt not found: %s", name)
 	}
 
-	// Rewrite user.jsonl
-	return s.writePromptsToFile("user.jsonl", filtered)
+	return s.backupAndWrite(filtered)
 }
 
 // SearchByTags finds prompts matching all given tags.
@@ -331,8 +288,8 @@ func (s *JSONLStore) loadAllPrompts() ([]Prompt, error) {
 	builtInPrompts := DefaultPrompts()
 
 	// Load user prompts from user.jsonl
-	userPrompts, err := s.loadPromptsFromFile("user.jsonl")
-	if err != nil && !os.IsNotExist(err) {
+	userPrompts, err := s.loadUserPrompts()
+	if err != nil {
 		return nil, err
 	}
 
@@ -359,16 +316,13 @@ func (s *JSONLStore) loadAllPrompts() ([]Prompt, error) {
 
 // isBuiltInPrompt checks if a prompt with the given name exists in the built-in prompts.
 // Returns true if the prompt is a built-in (read-only) prompt.
-func (s *JSONLStore) isBuiltInPrompt(name string) (bool, error) {
-	builtIns := DefaultPrompts()
-
-	for _, p := range builtIns {
+func (s *JSONLStore) isBuiltInPrompt(name string) bool {
+	for _, p := range DefaultPrompts() {
 		if p.Name == name {
-			return true, nil
+			return true
 		}
 	}
-
-	return false, nil
+	return false
 }
 
 // loadPromptsFromFile reads prompts from a JSONL file.
@@ -412,136 +366,9 @@ func (s *JSONLStore) writePromptsToFile(filename string, prompts []Prompt) error
 		lines = append(lines, '\n')
 	}
 
+	s.cache.invalidate()
 	if err := s.writeFileFn(path, lines, 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", filename, err)
-	}
-
-	return nil
-}
-
-// backupUserPrompts creates a timestamped backup of user.jsonl before any write operation.
-// Automatically manages backup retention based on maxBackups setting.
-func (s *JSONLStore) backupUserPrompts() error {
-	userPath := filepath.Join(s.dataDir, "user.jsonl")
-
-	// Check if user.jsonl exists
-	if _, err := os.Stat(userPath); os.IsNotExist(err) {
-		return nil // No file to backup
-	}
-
-	// Read current user.jsonl
-	data, err := s.readFileFn(userPath)
-	if err != nil {
-		return fmt.Errorf("read user.jsonl: %w", err)
-	}
-
-	// Create backup with timestamp
-	timestamp := time.Now().Format("20060102-150405")
-	backupDir := filepath.Join(s.dataDir, "backups")
-	backupPath := filepath.Join(backupDir, fmt.Sprintf("user.jsonl.%s", timestamp))
-
-	// Write backup
-	if err := s.writeFileFn(backupPath, data, 0o644); err != nil {
-		return fmt.Errorf("write backup: %w", err)
-	}
-
-	// Clean old backups if maxBackups is set
-	if s.maxBackups > 0 {
-		if err := s.cleanOldBackups(); err != nil {
-			// Log but don't fail - backup succeeded
-			fmt.Fprintf(os.Stderr, "warning: failed to clean old backups: %v\n", err)
-		}
-	}
-
-	return nil
-}
-
-// cleanOldBackups removes old backup files, keeping only the most recent maxBackups.
-func (s *JSONLStore) cleanOldBackups() error {
-	backupDir := filepath.Join(s.dataDir, "backups")
-
-	// List all backups
-	entries, err := os.ReadDir(backupDir)
-	if err != nil {
-		return fmt.Errorf("read backup dir: %w", err)
-	}
-
-	// Filter backup files
-	var backups []string
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasPrefix(entry.Name(), "user.jsonl.") {
-			backups = append(backups, entry.Name())
-		}
-	}
-
-	// Sort backups (newest last due to timestamp format)
-	sort.Strings(backups)
-
-	// Remove old backups
-	if len(backups) > s.maxBackups {
-		toRemove := len(backups) - s.maxBackups
-		for i := 0; i < toRemove; i++ {
-			backupPath := filepath.Join(backupDir, backups[i])
-			if err := os.Remove(backupPath); err != nil {
-				return fmt.Errorf("remove backup %s: %w", backups[i], err)
-			}
-		}
-	}
-
-	return nil
-}
-
-// ListBackups returns a list of available backup files with timestamps.
-func (s *JSONLStore) ListBackups() ([]string, error) {
-	backupDir := filepath.Join(s.dataDir, "backups")
-
-	entries, err := os.ReadDir(backupDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []string{}, nil
-		}
-		return nil, fmt.Errorf("read backup dir: %w", err)
-	}
-
-	var backups []string
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasPrefix(entry.Name(), "user.jsonl.") {
-			backups = append(backups, entry.Name())
-		}
-	}
-
-	// Sort newest first
-	sort.Sort(sort.Reverse(sort.StringSlice(backups)))
-
-	return backups, nil
-}
-
-// RestoreBackup restores user.jsonl from a backup file.
-func (s *JSONLStore) RestoreBackup(backupName string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	backupPath := filepath.Join(s.dataDir, "backups", backupName)
-	userPath := filepath.Join(s.dataDir, "user.jsonl")
-
-	// Read backup
-	data, err := s.readFileFn(backupPath)
-	if err != nil {
-		return fmt.Errorf("read backup: %w", err)
-	}
-
-	// Create a safety backup of current state before restore
-	if _, err := os.Stat(userPath); err == nil {
-		timestamp := time.Now().Format("20060102-150405")
-		safetyBackup := filepath.Join(s.dataDir, "backups", fmt.Sprintf("user.jsonl.%s.pre-restore", timestamp))
-		currentData, _ := s.readFileFn(userPath)
-		// The safety backup is best-effort: a failed backup must not block the restore.
-		_ = s.writeFileFn(safetyBackup, currentData, 0o644)
-	}
-
-	// Restore from backup
-	if err := s.writeFileFn(userPath, data, 0o644); err != nil {
-		return fmt.Errorf("write restored user.jsonl: %w", err)
 	}
 
 	return nil

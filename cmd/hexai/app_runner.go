@@ -51,6 +51,10 @@ func (r appRunner) run(args []string, stdin io.Reader, stdout, stderr io.Writer)
 		return 0
 	}
 	ctx := buildCLIContext(parsed)
+	if parsed.finalPath == strings.TrimSpace(configPath) {
+		// Hand the already-loaded config to the CLI so it is not loaded twice.
+		ctx = hexaicli.WithCLIConfig(ctx, cfg)
+	}
 	if err := runner.runCLI(ctx, parsed.args, stdin, stdout, stderr); err != nil {
 		return 1
 	}

@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -258,7 +259,7 @@ func applyRawInt(dst *int, table map[string]any, key string) {
 }
 
 func (fc *fileConfig) toApp() App {
-	out := App{}
+	out := newLayerApp()
 	applyCoreSections(fc, &out)
 	applyProviderSections(fc, &out)
 	applyPromptSections(fc, &out)
@@ -344,22 +345,22 @@ func applyGeneralSection(fc *fileConfig, out *App) {
 	if (fc.General == sectionGeneral{}) && fc.General.CodingTemperature == nil {
 		return
 	}
-	tmp := App{CoreConfig: CoreConfig{
-		MaxTokens:          fc.General.MaxTokens,
-		ContextMode:        fc.General.ContextMode,
-		ContextWindowLines: fc.General.ContextWindowLines,
-		MaxContextTokens:   fc.General.MaxContextTokens,
-		CodingTemperature:  fc.General.CodingTemperature,
-		RequestTimeout:     fc.General.RequestTimeout,
-	}}
+	tmp := newLayerApp()
+	tmp.MaxTokens = fc.General.MaxTokens
+	tmp.ContextMode = fc.General.ContextMode
+	tmp.ContextWindowLines = fc.General.ContextWindowLines
+	tmp.MaxContextTokens = fc.General.MaxContextTokens
+	tmp.CodingTemperature = fc.General.CodingTemperature
+	tmp.RequestTimeout = fc.General.RequestTimeout
 	out.mergeBasics(&tmp)
 }
 
 func applyLoggingSection(fc *fileConfig, out *App) {
-	if fc.Logging == (sectionLogging{}) {
-		return
+	// A typed zero is indistinguishable from an absent key; an explicit 0 is
+	// applied from the raw TOML map by applyRawIntOverrides.
+	if fc.Logging.LogPreviewLimit != 0 {
+		out.LogPreviewLimit = fc.Logging.LogPreviewLimit
 	}
-	out.mergeBasics(&App{CoreConfig: CoreConfig{LogPreviewLimit: fc.Logging.LogPreviewLimit}})
 }
 
 func applyCompletionSection(fc *fileConfig, out *App) {
@@ -369,12 +370,14 @@ func applyCompletionSection(fc *fileConfig, out *App) {
 		fc.Completion.CompletionWaitAll == nil {
 		return
 	}
-	tmp := App{CoreConfig: CoreConfig{
-		CompletionDebounceMs:  fc.Completion.CompletionDebounceMs,
-		CompletionThrottleMs:  fc.Completion.CompletionThrottleMs,
-		ManualInvokeMinPrefix: fc.Completion.ManualInvokeMinPrefix,
-		CompletionWaitAll:     fc.Completion.CompletionWaitAll,
-	}}
+	tmp := newLayerApp()
+	tmp.CompletionDebounceMs = fc.Completion.CompletionDebounceMs
+	tmp.CompletionThrottleMs = fc.Completion.CompletionThrottleMs
+	tmp.CompletionWaitAll = fc.Completion.CompletionWaitAll
+	// An explicit 0 is applied from the raw TOML map by applyRawIntOverrides.
+	if fc.Completion.ManualInvokeMinPrefix != 0 {
+		tmp.ManualInvokeMinPrefix = fc.Completion.ManualInvokeMinPrefix
+	}
 	out.mergeBasics(&tmp)
 }
 
@@ -382,39 +385,42 @@ func applyTriggerSection(fc *fileConfig, out *App) {
 	if len(fc.Triggers.TriggerCharacters) == 0 {
 		return
 	}
-	out.mergeBasics(&App{CoreConfig: CoreConfig{TriggerCharacters: fc.Triggers.TriggerCharacters}})
+	out.TriggerCharacters = slices.Clone(fc.Triggers.TriggerCharacters)
 }
 
 func applyInlineSection(fc *fileConfig, out *App) {
 	if fc.Inline == (sectionInline{}) {
 		return
 	}
-	out.mergeBasics(&App{CoreConfig: CoreConfig{InlineOpen: fc.Inline.InlineOpen, InlineClose: fc.Inline.InlineClose}})
+	setIfNotBlank(&out.InlineOpen, strings.TrimSpace(fc.Inline.InlineOpen))
+	setIfNotBlank(&out.InlineClose, strings.TrimSpace(fc.Inline.InlineClose))
 }
 
 func applyChatSection(fc *fileConfig, out *App) {
 	if strings.TrimSpace(fc.Chat.ChatSuffix) == "" && len(fc.Chat.ChatPrefixes) == 0 {
 		return
 	}
-	out.mergeBasics(&App{CoreConfig: CoreConfig{ChatSuffix: fc.Chat.ChatSuffix, ChatPrefixes: fc.Chat.ChatPrefixes}})
+	setIfNotBlank(&out.ChatSuffix, strings.TrimSpace(fc.Chat.ChatSuffix))
+	if len(fc.Chat.ChatPrefixes) > 0 {
+		out.ChatPrefixes = slices.Clone(fc.Chat.ChatPrefixes)
+	}
 }
 
 func applyProviderNameSection(fc *fileConfig, out *App) {
 	if strings.TrimSpace(fc.Provider.Name) == "" {
 		return
 	}
-	out.mergeBasics(&App{CoreConfig: CoreConfig{Provider: fc.Provider.Name}})
+	setIfNotBlank(&out.Provider, strings.TrimSpace(fc.Provider.Name))
 }
 
 func applyIgnoreSection(fc *fileConfig, out *App) {
 	if fc.Ignore.Gitignore == nil && len(fc.Ignore.ExtraPatterns) == 0 && fc.Ignore.LSPNotifyIgnored == nil {
 		return
 	}
-	tmp := App{FeatureConfig: FeatureConfig{IgnoreConfig: IgnoreConfig{
-		IgnoreGitignore:     fc.Ignore.Gitignore,
-		IgnoreExtraPatterns: fc.Ignore.ExtraPatterns,
-		IgnoreLSPNotify:     fc.Ignore.LSPNotifyIgnored,
-	}}}
+	tmp := newLayerApp()
+	tmp.IgnoreGitignore = fc.Ignore.Gitignore
+	tmp.IgnoreExtraPatterns = fc.Ignore.ExtraPatterns
+	tmp.IgnoreLSPNotify = fc.Ignore.LSPNotifyIgnored
 	out.mergeBasics(&tmp)
 }
 
@@ -545,8 +551,9 @@ func applyMCPSection(fc *fileConfig, out *App) {
 	if strings.TrimSpace(fc.MCP.PromptsDir) != "" {
 		out.MCPPromptsDir = strings.TrimSpace(fc.MCP.PromptsDir)
 	}
-	if fc.MCP.SlashCommandSync {
-		out.MCPSlashCommandSync = fc.MCP.SlashCommandSync
+	if fc.MCP.SlashCommandSync != nil {
+		out.MCPSlashCommandSync = *fc.MCP.SlashCommandSync
+		out.mcpSlashCommandSyncSet = true
 	}
 	if strings.TrimSpace(fc.MCP.SlashCommandDir) != "" {
 		out.MCPSlashCommandDir = strings.TrimSpace(fc.MCP.SlashCommandDir)

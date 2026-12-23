@@ -22,7 +22,7 @@ func ParseInput(r io.Reader) (InputParts, error) {
 	if err != nil {
 		return InputParts{}, err
 	}
-	raw := strings.TrimSpace(string(b))
+	raw := trimBlankLines(string(b))
 	if raw == "" {
 		return InputParts{Selection: ""}, nil
 	}
@@ -50,9 +50,22 @@ func ParseInput(r io.Reader) (InputParts, error) {
 		}
 		diags = append(diags, t)
 	}
-	sel := strings.Join(lines[i:], "\n")
-	sel = strings.TrimSpace(sel)
+	sel := trimBlankLines(strings.Join(lines[i:], "\n"))
 	return InputParts{Selection: sel, Diagnostics: diags}, nil
+}
+
+// trimBlankLines drops leading blank lines and trailing whitespace but, unlike
+// strings.TrimSpace, keeps the indentation of the first non-blank line so
+// indented selections round-trip unchanged.
+func trimBlankLines(s string) string {
+	s = strings.TrimRight(s, " \t\r\n")
+	for {
+		i := strings.IndexByte(s, '\n')
+		if i < 0 || strings.TrimSpace(s[:i]) != "" {
+			return s
+		}
+		s = s[i+1:]
+	}
 }
 
 // ExtractInstruction mirrors the LSP instructionFromSelection behavior (subset),

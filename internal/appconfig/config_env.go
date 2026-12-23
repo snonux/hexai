@@ -12,7 +12,7 @@ import (
 // loadFromEnv constructs an App containing only fields set via HEXAI_* env vars.
 // These values should take precedence over file config when merged.
 func loadFromEnv(logger *log.Logger) *App {
-	var out App
+	out := newLayerApp()
 	any := applyCoreEnv(&out, logger)
 	any = applyProviderEnv(&out, logger) || any
 	any = applySurfaceEnv(&out, logger) || any
@@ -111,7 +111,10 @@ func applyIgnoreEnv(out *App) bool {
 func applyMCPEnv(out *App) bool {
 	any := false
 	any = applyEnvString(&out.MCPPromptsDir, "HEXAI_MCP_PROMPTS_DIR") || any
-	any = applyEnvBool(&out.MCPSlashCommandSync, "HEXAI_MCP_SLASHCOMMAND_SYNC") || any
+	if applyEnvBool(&out.MCPSlashCommandSync, "HEXAI_MCP_SLASHCOMMAND_SYNC") {
+		out.mcpSlashCommandSyncSet = true
+		any = true
+	}
 	any = applyEnvString(&out.MCPSlashCommandDir, "HEXAI_MCP_SLASHCOMMAND_DIR") || any
 	return any
 }

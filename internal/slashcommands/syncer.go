@@ -9,6 +9,7 @@ import (
 
 	"git.buetow.org/hexai/internal/appconfig"
 	"git.buetow.org/hexai/internal/promptstore"
+	"git.buetow.org/hexai/internal/textutil"
 )
 
 // Operation represents the type of sync operation.
@@ -143,44 +144,6 @@ func (s *Syncer) SyncAll(store promptstore.PromptStore) error {
 }
 
 // atomicWrite writes data to a file atomically using temp file + rename.
-// This prevents partial writes if interrupted.
 func (s *Syncer) atomicWrite(path string, data []byte) error {
-	// Write to temp file in same directory
-	dir := filepath.Dir(path)
-	tmpFile, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return fmt.Errorf("create temp file: %w", err)
-	}
-	tmpPath := tmpFile.Name()
-
-	// Clean up temp file on error
-	defer func() {
-		if tmpFile != nil {
-			_ = tmpFile.Close()
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	// Write data
-	if _, err := tmpFile.Write(data); err != nil {
-		return fmt.Errorf("write temp file: %w", err)
-	}
-
-	// Sync to disk
-	if err := tmpFile.Sync(); err != nil {
-		return fmt.Errorf("sync temp file: %w", err)
-	}
-
-	// Close before rename
-	if err := tmpFile.Close(); err != nil {
-		return fmt.Errorf("close temp file: %w", err)
-	}
-	tmpFile = nil // Prevent deferred close
-
-	// Atomic rename
-	if err := os.Rename(tmpPath, path); err != nil {
-		return fmt.Errorf("rename temp file: %w", err)
-	}
-
-	return nil
+	return textutil.WriteFileAtomic(path, data, 0o644)
 }

@@ -1,6 +1,7 @@
 package appconfig
 
 import (
+	"math"
 	"slices"
 	"strings"
 )
@@ -19,6 +20,17 @@ func (a *App) mergeBasics(other *App) {
 	mergeBasicCompletion(a, other)
 	mergeBasicInteraction(a, other)
 	mergeBasicRuntime(a, other)
+}
+
+// unsetInt marks an integer field of a config layer that the layer does not
+// set. Fields where 0 is a meaningful explicit value (LogPreviewLimit,
+// ManualInvokeMinPrefix) start at unsetInt in every layer so that merging only
+// overrides them when a layer really configures them.
+const unsetInt = math.MinInt
+
+// newLayerApp returns an empty config layer with sentinel-initialised fields.
+func newLayerApp() App {
+	return App{CoreConfig: CoreConfig{LogPreviewLimit: unsetInt, ManualInvokeMinPrefix: unsetInt}}
 }
 
 func mergeBasicCore(dst, src *App) {
@@ -94,7 +106,7 @@ func mergeBasicRuntime(dst, src *App) {
 	if s := strings.TrimSpace(src.MCPPromptsDir); s != "" {
 		dst.MCPPromptsDir = s
 	}
-	if src.MCPSlashCommandSync {
+	if src.mcpSlashCommandSyncSet || src.MCPSlashCommandSync {
 		dst.MCPSlashCommandSync = src.MCPSlashCommandSync
 	}
 	if s := strings.TrimSpace(src.MCPSlashCommandDir); s != "" {

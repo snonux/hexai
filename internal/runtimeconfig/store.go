@@ -150,6 +150,28 @@ func flattenStructFields(val reflect.Value, result map[string]string) {
 	}
 }
 
+// formatSurfaceConfigs renders surface entries as
+// "provider:model@temp>fallbackProvider:fallbackModel" joined by "|", so a
+// change to any field, including the fallback target, shows up in Diff.
+func formatSurfaceConfigs(entries []appconfig.SurfaceConfig) string {
+	parts := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		segment := strings.TrimSpace(entry.Provider)
+		if segment != "" {
+			segment += ":"
+		}
+		segment += strings.TrimSpace(entry.Model)
+		if entry.Temperature != nil {
+			segment += fmt.Sprintf("@%.3f", *entry.Temperature)
+		}
+		if fb, fm := strings.TrimSpace(entry.FallbackProvider), strings.TrimSpace(entry.FallbackModel); fb != "" || fm != "" {
+			segment += ">" + fb + ":" + fm
+		}
+		parts = append(parts, segment)
+	}
+	return strings.Join(parts, "|")
+}
+
 // fieldKey derives the flattened map key for a struct field from its json tag,
 // with manual fallbacks for fields tagged json:"-" that still need tracking.
 func fieldKey(field reflect.StructField) string {
@@ -204,20 +226,7 @@ func stringifyValue(v reflect.Value) string {
 			return strings.Join(parts, ",")
 		}
 		if v.Type().Elem() == reflect.TypeOf(appconfig.SurfaceConfig{}) {
-			parts := make([]string, 0, v.Len())
-			for i := 0; i < v.Len(); i++ {
-				entry := v.Index(i).Interface().(appconfig.SurfaceConfig)
-				segment := strings.TrimSpace(entry.Provider)
-				if segment != "" {
-					segment += ":"
-				}
-				segment += strings.TrimSpace(entry.Model)
-				if entry.Temperature != nil {
-					segment += fmt.Sprintf("@%.3f", *entry.Temperature)
-				}
-				parts = append(parts, segment)
-			}
-			return strings.Join(parts, "|")
+			return formatSurfaceConfigs(v.Interface().([]appconfig.SurfaceConfig))
 		}
 		return fmt.Sprint(v.Interface())
 	case reflect.Pointer:

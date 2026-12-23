@@ -75,20 +75,23 @@ func NewServer(r io.Reader, w io.Writer, logger *log.Logger, store promptstore.P
 // SIGINT/SIGTERM at main) the loop stops accepting further requests after the
 // current blocking read returns and drains outstanding handlers before exiting.
 func (s *Server) Run(ctx context.Context) error {
+	mutations := make(chan Request, 64)
+	go s.runMutations(mutations)
+	defer func() {
+		s.inflight.Wait() // drain handlers (and queued mutations) first
+		close(mutations)
+	}()
 	for {
 		// Stop promptly when the caller cancels (shutdown signal); the loop
 		// otherwise blocks in readMessage until the next request or EOF.
 		if ctx != nil && ctx.Err() != nil {
-			s.inflight.Wait()
 			return nil
 		}
 		body, err := s.readMessage()
 		if errors.Is(err, io.EOF) {
-			s.inflight.Wait() // drain handlers before signalling callers
 			return nil
 		}
 		if err != nil {
-			s.inflight.Wait()
 			return fmt.Errorf("read message: %w", err)
 		}
 
@@ -103,13 +106,41 @@ func (s *Server) Run(ctx context.Context) error {
 			// Response from client; ignore
 			continue
 		}
+		s.dispatch(req, mutations)
+	}
+}
 
-		// Dispatch request in a goroutine, tracked so Run can wait on completion.
-		s.inflight.Add(1)
-		go func(r Request) {
-			defer s.inflight.Done()
-			s.handle(r)
-		}(req)
+// mutatingMethods change the prompt store. They run one at a time, in arrival
+// order, on a single worker so that e.g. two updates of one prompt cannot
+// interleave their read-modify-write cycles. Read-only methods run
+// concurrently.
+var mutatingMethods = map[string]bool{
+	"prompts/create": true,
+	"prompts/update": true,
+	"prompts/delete": true,
+	"tools/call":     true,
+}
+
+// dispatch hands req to the mutation worker or a fresh goroutine, tracked so
+// Run can wait for completion.
+func (s *Server) dispatch(req Request, mutations chan<- Request) {
+	s.inflight.Add(1)
+	if mutatingMethods[req.Method] {
+		mutations <- req
+		return
+	}
+	go func() {
+		defer s.inflight.Done()
+		s.handle(req)
+	}()
+}
+
+// runMutations processes mutating requests sequentially until mutations is
+// closed.
+func (s *Server) runMutations(mutations <-chan Request) {
+	for req := range mutations {
+		s.handle(req)
+		s.inflight.Done()
 	}
 }
 
@@ -118,6 +149,10 @@ func (s *Server) handle(req Request) {
 	handler, ok := s.handlers[req.Method]
 	if !ok {
 		s.logger.Printf("method not found: %s", req.Method)
+		if req.ID == nil {
+			// Notifications (no id) must never receive a response.
+			return
+		}
 		s.sendError(req.ID, ErrCodeMethodNotFound, fmt.Sprintf("Method not found: %s", req.Method))
 		return
 	}

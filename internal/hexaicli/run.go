@@ -3,7 +3,6 @@
 package hexaicli
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -34,12 +33,16 @@ type cliJob struct {
 	entry    appconfig.SurfaceConfig
 	cfg      appconfig.App
 	req      requestArgs
+	// announce, when set, prints the provider label of the target that
+	// answers before its streamed output (single job with a fallback).
+	announce func(provider, model string)
 }
 
 type (
 	selectionContextKey     struct{}
 	configPathContextKey    struct{}
 	clientFactoryContextKey struct{}
+	loadedConfigContextKey  struct{}
 )
 
 func buildCLIJobs(cfg appconfig.App) ([]cliJob, error) {
@@ -131,9 +134,14 @@ func runCLIJobs(ctx context.Context, jobs []cliJob, msgs []llm.Message, input st
 func executeCLIJobs(ctx context.Context, jobs []cliJob, msgs []llm.Message, input string, stdout io.Writer, stderr io.Writer, streamSingle bool, clientFactory cliClientFactory, statusSink cliStatusSink) ([]*cliJobResult, *termprint.ColumnPrinter) {
 	results := make([]*cliJobResult, len(jobs))
 	printer := setupCLIPrinter(stdout, jobs)
-	directStream := streamSingle && len(jobs) == 1 && strings.TrimSpace(jobs[0].entry.FallbackProvider) == ""
+	directStream := streamSingle && len(jobs) == 1
 	if directStream {
-		printCLIHeader(stderr, jobs, printer)
+		if strings.TrimSpace(jobs[0].entry.FallbackProvider) == "" {
+			printCLIHeader(stderr, jobs, printer)
+		} else {
+			// The answering target is only known once output starts.
+			jobs[0].announce = cliLabelOnce(stderr)
+		}
 	}
 	var wg sync.WaitGroup
 	for _, job := range jobs {
@@ -141,7 +149,7 @@ func executeCLIJobs(ctx context.Context, jobs []cliJob, msgs []llm.Message, inpu
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[job.index] = runSingleCLIJob(ctx, job, msgs, input, stdout, printer, streamSingle, clientFactory, statusSink)
+			results[job.index] = runSingleCLIJob(ctx, job, msgs, stdout, directStream, clientFactory, statusSink)
 		}()
 	}
 	wg.Wait()
@@ -203,182 +211,6 @@ func setupCLIPrinter(stdout io.Writer, jobs []cliJob) *termprint.ColumnPrinter {
 		return nil
 	}
 	return newColumnPrinter(stdout, jobs)
-}
-
-func runSingleCLIJob(ctx context.Context, job cliJob, msgs []llm.Message, input string, stdout io.Writer, printer *termprint.ColumnPrinter, streamOutput bool, clientFactory cliClientFactory, statusSink cliStatusSink) *cliJobResult {
-	var errBuf bytes.Buffer
-	var outBuf bytes.Buffer
-	jobMsgs := append([]llm.Message(nil), msgs...)
-	directStream := streamOutput && strings.TrimSpace(job.entry.FallbackProvider) == ""
-	cacheWriter := io.Writer(&outBuf)
-	if directStream {
-		cacheWriter = stdout
-	}
-	if res := cachedCLIJobResult(ctx, job, jobMsgs, cacheWriter, nil, true); res != nil {
-		return res
-	}
-	writer := io.Writer(&outBuf)
-	targets, err := buildCLIChatTargets(job, clientFactory)
-	if err == nil {
-		if statusSink != nil && len(targets) > 0 {
-			startModel := strings.TrimSpace(targets[0].Model)
-			if startModel == "" {
-				startModel = targets[0].Client.DefaultModel()
-			}
-			_ = statusSink.SetLLMStart(targets[0].Name, startModel)
-		}
-		var target llm.Target
-		if directStream {
-			var output string
-			output, err = chatrun.Invoke(ctx, targets[0].Client, jobMsgs, targets[0].Options, io.MultiWriter(stdout, &outBuf))
-			_ = output
-			target = targets[0]
-		} else {
-			target, err = runCLIWithFailover(ctx, targets, jobMsgs, writer)
-		}
-		if err == nil {
-			model := strings.TrimSpace(target.Model)
-			if model == "" {
-				model = target.Client.DefaultModel()
-			}
-			if statusSink != nil {
-				_ = statusSink.SetLLMStart(target.Name, model)
-			}
-			snapshot := writeCLIChatSummary(ctx, target, model, jobMsgs, outBuf.String(), &errBuf)
-			if statusSink != nil {
-				_ = statusSink.SetGlobal(snapshot, target.Name, model, snapshot.ScopeRPM(target.Name, model), snapshot.ScopeReqs(target.Name, model))
-			}
-			cacheReq := cliRequestForTarget(job, target)
-			storeCLIResponseCache(ctx, newCLIResponseCacheKey(target.Name, model, cacheReq, jobMsgs), outBuf.String())
-			return &cliJobResult{provider: target.Name, model: model, output: outBuf.String(), summary: errBuf.String()}
-		}
-	}
-	return &cliJobResult{
-		provider: job.provider,
-		model:    job.req.model,
-		output:   outBuf.String(),
-		summary:  errBuf.String(),
-		err:      err,
-	}
-}
-
-func cliRequestForTarget(job cliJob, target llm.Target) requestArgs {
-	req := job.req
-	req.model = target.Model
-	var options llm.Options
-	for _, option := range target.Options {
-		option(&options)
-	}
-	if options.MaxTokens > 0 {
-		req.maxTokens = options.MaxTokens
-	}
-	if options.Temperature != 0 {
-		temperature := options.Temperature
-		req.temperature = &temperature
-	}
-	return req
-}
-
-func buildCLIChatTargets(job cliJob, factory cliClientFactory) ([]llm.Target, error) {
-	entries := []appconfig.SurfaceConfig{job.entry}
-	if strings.TrimSpace(job.entry.FallbackProvider) != "" {
-		entries = append(entries, appconfig.SurfaceConfig{Provider: job.entry.FallbackProvider, Model: job.entry.FallbackModel, Temperature: job.entry.Temperature})
-	}
-	targets := make([]llm.Target, 0, len(entries))
-	var failures []string
-	for _, entry := range entries {
-		provider := strings.TrimSpace(entry.Provider)
-		if provider == "" {
-			provider = job.cfg.Provider
-		}
-		provider = strings.TrimSpace(provider)
-		derived := llmutils.ConfigForProvider(job.cfg, provider, entry.Model)
-		req := buildCLIRequest(entry, provider, derived)
-		client, err := factory(derived)
-		if err != nil {
-			failures = append(failures, fmt.Sprintf("%s: %v", provider, err))
-			continue
-		}
-		name := strings.TrimSpace(client.Name())
-		if name == "" {
-			name = provider
-		}
-		targets = append(targets, llm.Target{Name: name, Model: req.model, Client: client, Options: req.options})
-	}
-	if len(targets) == 0 {
-		return nil, fmt.Errorf("llm: no CLI targets available: %s", strings.Join(failures, "; "))
-	}
-	return targets, nil
-}
-
-func runCLIWithFailover(ctx context.Context, targets []llm.Target, msgs []llm.Message, out io.Writer) (llm.Target, error) {
-	var buffered bytes.Buffer
-	target, err := llm.Stream(ctx, targets, msgs, func(delta string) { _, _ = buffered.WriteString(delta) })
-	if buffered.Len() > 0 {
-		_, _ = io.Copy(out, &buffered)
-	}
-	return target, err
-}
-
-func writeCLIChatSummary(ctx context.Context, target llm.Target, model string, msgs []llm.Message, output string, errw io.Writer) stats.Snapshot {
-	sent, recv := chatrun.Account(ctx, target.Name, model, msgs, output)
-	snapshot, err := stats.TakeSnapshot()
-	if err != nil {
-		return stats.Snapshot{}
-	}
-	_, _ = fmt.Fprintf(errw, logging.AnsiBase+"done provider=%s model=%s in_bytes=%d out_bytes=%d | global Σ reqs=%d rpm=%.2f"+logging.AnsiReset+"\n", target.Name, model, sent, recv, snapshot.Global.Reqs, snapshot.RPM)
-	return snapshot
-}
-
-func cachedCLIJobResult(ctx context.Context, job cliJob, msgs []llm.Message, stdout io.Writer, printer *termprint.ColumnPrinter, streamOutput bool) *cliJobResult {
-	for _, candidate := range cliCacheCandidates(job, msgs) {
-		output, age, ok := lookupCLIResponseCache(ctx, candidate.key)
-		if !ok {
-			continue
-		}
-		if err := writeCachedCLIJobOutput(output, stdout, printer, job.index, streamOutput); err != nil {
-			return &cliJobResult{provider: candidate.provider, model: candidate.model, err: err}
-		}
-		return &cliJobResult{
-			provider: candidate.provider,
-			model:    candidate.model,
-			output:   output,
-			summary:  cacheHitSummary(candidate.provider, candidate.model, age),
-		}
-	}
-	return nil
-}
-
-type cliCacheCandidate struct {
-	provider string
-	model    string
-	key      cliResponseCacheKey
-}
-
-func cliCacheCandidates(job cliJob, msgs []llm.Message) []cliCacheCandidate {
-	candidates := make([]cliCacheCandidate, 0, 4)
-	appendCandidate := func(provider string, req requestArgs) {
-		for _, candidate := range candidates {
-			if candidate.provider == provider && candidate.model == req.model {
-				return
-			}
-		}
-		candidates = append(candidates, cliCacheCandidate{provider: provider, model: req.model, key: newCLIResponseCacheKey(provider, req.model, req, msgs)})
-	}
-	appendCandidate(job.provider, job.req)
-	if canonical := llmutils.CanonicalProvider(job.provider); canonical != job.provider {
-		appendCandidate(canonical, job.req)
-	}
-	fallbackProvider := strings.TrimSpace(job.entry.FallbackProvider)
-	if fallbackProvider == "" {
-		return candidates
-	}
-	fallbackReq := buildCLIRequest(appconfig.SurfaceConfig{Provider: fallbackProvider, Model: strings.TrimSpace(job.entry.FallbackModel), Temperature: job.entry.Temperature}, fallbackProvider, llmutils.ConfigForProvider(job.cfg, fallbackProvider, job.entry.FallbackModel))
-	appendCandidate(fallbackProvider, fallbackReq)
-	if canonical := llmutils.CanonicalProvider(fallbackProvider); canonical != fallbackProvider {
-		appendCandidate(canonical, fallbackReq)
-	}
-	return candidates
 }
 
 func writeCachedCLIJobOutput(output string, stdout io.Writer, printer *termprint.ColumnPrinter, idx int, streamOutput bool) error {
@@ -524,6 +356,23 @@ func withCLIClientFactory(ctx context.Context, factory cliClientFactory) context
 		ctx = context.Background()
 	}
 	return context.WithValue(ctx, clientFactoryContextKey{}, factory)
+}
+
+// WithCLIConfig injects an already-loaded configuration so Run reuses it
+// instead of reading and merging all config layers a second time.
+func WithCLIConfig(ctx context.Context, cfg appconfig.App) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, loadedConfigContextKey{}, cfg)
+}
+
+func loadedConfigFromContext(ctx context.Context) (appconfig.App, bool) {
+	if ctx == nil {
+		return appconfig.App{}, false
+	}
+	cfg, ok := ctx.Value(loadedConfigContextKey{}).(appconfig.App)
+	return cfg, ok
 }
 
 func configPathFromContext(ctx context.Context) string {

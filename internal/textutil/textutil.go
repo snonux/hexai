@@ -27,15 +27,17 @@ func SplitLinesBytes(data []byte) [][]byte {
 }
 
 // RenderTemplate performs simple {{var}} replacement in a template string.
+// Substitution is a single pass: placeholders that appear inside substituted
+// values are left untouched, and the result does not depend on map order.
 func RenderTemplate(t string, vars map[string]string) string {
-	if t == "" || len(vars) == 0 {
+	if t == "" || len(vars) == 0 || !strings.Contains(t, "{{") {
 		return t
 	}
-	out := t
+	pairs := make([]string, 0, 2*len(vars))
 	for k, v := range vars {
-		out = strings.ReplaceAll(out, "{{"+k+"}}", v)
+		pairs = append(pairs, "{{"+k+"}}", v)
 	}
-	return out
+	return strings.NewReplacer(pairs...).Replace(t)
 }
 
 // StripCodeFences removes surrounding Markdown triple-backtick fences.

@@ -403,3 +403,18 @@ func TestDiff_SurfaceModel(t *testing.T) {
 		t.Fatalf("expected completion configs diff, got %+v", changes)
 	}
 }
+
+func TestDiffIncludesFallbackTarget(t *testing.T) {
+	oldCfg := appconfig.App{ProviderConfig: appconfig.ProviderConfig{CLIConfigs: []appconfig.SurfaceConfig{{Provider: "openai", Model: "m"}}}}
+	newCfg := appconfig.App{ProviderConfig: appconfig.ProviderConfig{CLIConfigs: []appconfig.SurfaceConfig{{Provider: "openai", Model: "m", FallbackProvider: "ollama", FallbackModel: "local"}}}}
+	changes := Diff(oldCfg, newCfg)
+	found := false
+	for _, c := range changes {
+		if c.Key == "cli_configs" && strings.Contains(c.New, "ollama:local") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("fallback change missing from diff: %+v", changes)
+	}
+}

@@ -40,11 +40,25 @@ func RunEditor(ctx context.Context, editor, path string) error {
 }
 
 func runEditor(ctx context.Context, editor, path string) error {
-	cmd := exec.CommandContext(ctx, editor, path)
+	argv := editorArgv(editor, path)
+	if len(argv) == 0 {
+		return errors.New("editor: empty editor command")
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
+}
+
+// editorArgv splits an $EDITOR-style command such as "code --wait" into
+// program and arguments, then appends path.
+func editorArgv(editor, path string) []string {
+	fields := strings.Fields(editor)
+	if len(fields) == 0 {
+		return nil
+	}
+	return append(fields, path)
 }
 
 // OpenTempAndEdit creates a temporary .md file, writes initial content if provided,

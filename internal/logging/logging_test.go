@@ -5,6 +5,7 @@ import (
 	"log"
 	"sync"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestPreviewAndLogfAndChatLogger(t *testing.T) {
@@ -90,4 +91,17 @@ func TestConcurrentAccess(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+func TestPreviewForLogKeepsValidUTF8(t *testing.T) {
+	SetLogPreviewLimit(2)
+	defer SetLogPreviewLimit(0)
+	got := PreviewForLog("äbc") // 'ä' is two bytes
+	if !utf8.ValidString(got) || got != "ä…" {
+		t.Fatalf("got %q", got)
+	}
+	SetLogPreviewLimit(1)
+	if got := PreviewForLog("äbc"); !utf8.ValidString(got) {
+		t.Fatalf("invalid UTF-8: %q", got)
+	}
 }

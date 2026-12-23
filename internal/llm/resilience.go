@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"git.buetow.org/hexai/internal/llm/policy"
@@ -55,11 +56,22 @@ func defaultRetryPolicy() retryPolicy {
 	}
 }
 
-// sharedBreaker guards the whole LLM HTTP path. It trips after several
-// consecutive transient failures and stays open briefly so a single unhealthy
-// upstream does not cause every caller to wait out full retry+timeout cycles.
-// Its threshold and cooldown come from the policy package.
-var sharedBreaker = newCircuitBreaker(policy.CircuitFailureThreshold, policy.CircuitCooldown)
+// breakers holds one circuit breaker per upstream endpoint (keyed by request
+// URL, which encodes provider base URL and path). Keeping breakers separate
+// means an outage of one provider does not reject requests to the fallback
+// provider and defeat failover. Threshold and cooldown come from the policy
+// package.
+var breakers sync.Map // map[string]*circuitBreaker
+
+// breakerFor returns the circuit breaker guarding the given upstream URL,
+// creating it on first use.
+func breakerFor(url string) *circuitBreaker {
+	if cb, ok := breakers.Load(url); ok {
+		return cb.(*circuitBreaker)
+	}
+	cb, _ := breakers.LoadOrStore(url, newCircuitBreaker(policy.CircuitFailureThreshold, policy.CircuitCooldown))
+	return cb.(*circuitBreaker)
+}
 
 // sleepWithContext sleeps for d unless ctx is cancelled first, in which case it
 // returns ctx.Err(). This keeps backoff waits responsive to cancellation and
@@ -126,9 +138,16 @@ func isContextCancel(err error) bool {
 // any success) are returned to the caller unread so providers can parse the
 // body as before.
 func doJSONRequestResilient(ctx context.Context, httpClient *http.Client, url string, body []byte, headers map[string]string, accept string, policy retryPolicy, breaker *circuitBreaker) (*http.Response, error) {
-	if !breaker.Allow() {
+	ok, probe := breaker.allow()
+	if !ok {
 		logging.Logf("llm/resilience ", "%scircuit open: rejecting request to %s%s", logging.AnsiRed, url, logging.AnsiBase)
 		return nil, errCircuitOpen
+	}
+	if probe {
+		// Exit paths that record nothing (context cancellation) must still
+		// free the half-open probe slot. Releasing after a recorded outcome
+		// is a no-op because the breaker is no longer half-open+probing.
+		defer breaker.releaseProbe()
 	}
 
 	attempts := policy.maxAttempts

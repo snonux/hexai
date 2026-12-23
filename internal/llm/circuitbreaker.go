@@ -66,34 +66,57 @@ func newCircuitBreaker(threshold int, cooldown time.Duration) *circuitBreaker {
 // Allow reports whether a request may proceed under the current breaker state.
 // When the breaker is open and the cooldown has elapsed it transitions to
 // half-open and permits exactly one trial request; concurrent callers during
-// half-open are rejected until the trial resolves via recordSuccess/recordFailure.
+// half-open are rejected until the trial resolves via recordSuccess,
+// recordFailure or releaseProbe.
 func (cb *circuitBreaker) Allow() bool {
+	ok, _ := cb.allow()
+	return ok
+}
+
+// allow is Allow plus a flag telling the caller whether it now holds the
+// half-open probe slot. The holder must resolve the probe on every exit path
+// (recordSuccess, recordFailure or releaseProbe), otherwise the breaker would
+// stay half-open with probeRunning set and reject every request forever.
+func (cb *circuitBreaker) allow() (ok, probe bool) {
 	if cb == nil {
-		return true
+		return true, false
 	}
 	cb.mu.Lock()
 	defer cb.mu.Unlock()
 
 	switch cb.state {
-	case circuitClosed:
-		return true
 	case circuitOpen:
 		if cb.now().Sub(cb.openedAt) < cb.cooldown {
-			return false
+			return false, false
 		}
 		// Cooldown elapsed: move to half-open and allow a single probe.
 		cb.state = circuitHalfOpen
 		cb.probeRunning = true
-		return true
+		return true, true
 	case circuitHalfOpen:
 		// Only one probe at a time while half-open.
 		if cb.probeRunning {
-			return false
+			return false, false
 		}
 		cb.probeRunning = true
-		return true
+		return true, true
 	default:
-		return true
+		return true, false
+	}
+}
+
+// releaseProbe frees the half-open probe slot without recording an outcome.
+// It is used when the probe ended for a reason that says nothing about the
+// upstream's health (for example the caller's context was cancelled), so the
+// next caller may probe again.
+func (cb *circuitBreaker) releaseProbe() {
+	if cb == nil {
+		return
+	}
+	cb.mu.Lock()
+	defer cb.mu.Unlock()
+	if cb.state == circuitHalfOpen {
+		cb.probeRunning = false
 	}
 }
 
