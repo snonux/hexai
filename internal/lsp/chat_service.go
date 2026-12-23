@@ -93,13 +93,7 @@ func (c *chatService) finishPrompt(key string) {
 // promptCounts returns, per prompt key, how many of lines carry that prompt
 // (as a chat prompt line or an inline prompt tag).
 func (c *chatService) promptCounts(uri string, lines []string) map[string]int {
-	counts := make(map[string]int, len(lines))
-	for _, ln := range lines {
-		counts[promptKey(uri, ln)]++
-		if tag, ok := c.srv.findInlineTag(ln); ok {
-			counts[inlineKey(uri, tag.text)]++
-		}
-	}
+	_, counts := scanPromptCandidates(uri, lines, c.srv.markerSet(), c.srv.chatTriggers())
 	return counts
 }
 

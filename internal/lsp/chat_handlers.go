@@ -9,6 +9,7 @@ package lsp
 
 import (
 	"strings"
+	"sync"
 	"time"
 
 	"git.buetow.org/hexai/internal/llm"
@@ -19,32 +20,34 @@ import (
 
 // detectAndHandleChat scans the current document for any line that starts with
 // a new trigger pair (e.g., "?>" ",>" ":>" ";>") at EOL and inserts the LLM
-// reply below.
+// reply below. Inline prompt tags are started in the background as well.
+//
+// The document is scanned once: the marker and chat configuration are
+// snapshotted up front, and only lines carrying a prompt are kept.
 func (c *chatService) detectAndHandleChat(uri string) {
 	s := c.srv
 	d := s.getDocument(uri)
 	if d == nil || len(d.lines) == 0 {
 		return
 	}
-	counts := c.promptCounts(uri, d.lines)
+	cands, counts := scanPromptCandidates(uri, d.lines, s.markerSet(), s.chatTriggers())
 	c.prunePrompts(uri, counts)
-	suffix, prefixes, _ := s.chatConfig()
-	for i, raw := range d.lines {
-		if c.maybeRunInlinePrompt(uri, i, raw, counts) {
+	if len(cands) == 0 {
+		return
+	}
+	llmReady := sync.OnceValue(func() bool { return s.hasLLMTarget(surfaceCompletion) })
+	for _, cand := range cands {
+		if cand.inline {
+			c.startInlinePrompt(uri, cand, counts, llmReady)
 			continue
 		}
-		match, ok := parseChatPromptLine(raw, suffix, prefixes)
-		if !ok {
+		if hasChatResponseBelow(d, cand.idx) {
 			continue
 		}
-		if hasChatResponseBelow(d, i) {
-			continue
+		if c.handleChatPrompt(uri, cand.idx, cand.raw, cand.chat, counts) {
+			// Only handle one per change tick to avoid flooding
+			break
 		}
-		if !c.handleChatPrompt(uri, i, raw, match, counts) {
-			continue // already being answered
-		}
-		// Only handle one per change tick to avoid flooding
-		break
 	}
 }
 
@@ -54,33 +57,81 @@ type chatPromptLine struct {
 	prompt       string
 }
 
-// maybeRunInlinePrompt starts the inline prompt on raw, if any, in the
-// background. It reports whether raw holds an inline prompt (and so is not
-// to be parsed as a chat prompt); counts is as returned by promptCounts.
-func (c *chatService) maybeRunInlinePrompt(uri string, lineIdx int, raw string, counts map[string]int) bool {
-	s := c.srv
-	tag, ok := s.findInlineTag(raw)
-	if !ok {
-		return false
+// chatTriggerConfig is a snapshot of the chat trigger suffix and prefixes.
+type chatTriggerConfig struct {
+	suffix   string
+	prefixes []string
+}
+
+// chatTriggers snapshots the chat trigger configuration once.
+func (s *Server) chatTriggers() chatTriggerConfig {
+	suffix, prefixes, _ := s.chatConfig()
+	return chatTriggerConfig{suffix: suffix, prefixes: prefixes}
+}
+
+// promptCandidate is a document line carrying an inline prompt tag or a chat
+// prompt, together with the key identifying that prompt.
+type promptCandidate struct {
+	idx    int
+	raw    string
+	key    string
+	inline bool
+	tag    inlineTag
+	chat   chatPromptLine
+}
+
+// scanPromptCandidates classifies every line once and returns the prompt
+// lines in document order, plus per prompt key how many lines carry it.
+func scanPromptCandidates(uri string, lines []string, m inlineMarkerSet, chat chatTriggerConfig) ([]promptCandidate, map[string]int) {
+	var cands []promptCandidate
+	counts := make(map[string]int)
+	for i, raw := range lines {
+		cand, ok := classifyPromptLine(uri, i, raw, m, chat)
+		if !ok {
+			continue
+		}
+		counts[cand.key]++
+		cands = append(cands, cand)
 	}
-	if !s.hasLLMTarget(surfaceCompletion) {
-		return true
+	return cands, counts
+}
+
+// classifyPromptLine reports whether raw carries an inline prompt (checked
+// first) or a chat prompt. Keys are only built for such lines.
+func classifyPromptLine(uri string, idx int, raw string, m inlineMarkerSet, chat chatTriggerConfig) (promptCandidate, bool) {
+	if tag, ok := m.findTag(raw); ok {
+		return promptCandidate{idx: idx, raw: raw, key: inlineKey(uri, tag.text), inline: true, tag: tag}, true
+	}
+	match, ok := parseChatPromptLine(raw, chat.suffix, chat.prefixes)
+	if !ok {
+		return promptCandidate{}, false
+	}
+	return promptCandidate{idx: idx, raw: raw, key: promptKey(uri, raw), chat: match}, true
+}
+
+// startInlinePrompt starts the inline prompt of cand in the background unless
+// no LLM is available or the same prompt is already being answered; counts
+// is as returned by scanPromptCandidates.
+func (c *chatService) startInlinePrompt(uri string, cand promptCandidate, counts map[string]int, llmReady func() bool) {
+	s := c.srv
+	if !llmReady() {
+		return
 	}
 	// Key by the prompt tag rather than the whole line, so text typed after
 	// the closing marker while the model works does not start new requests.
-	key := inlineKey(uri, tag.text)
-	if !c.tryBeginPrompt(key, counts[key]) {
-		return true
+	if !c.tryBeginPrompt(cand.key, counts[cand.key]) {
+		return
 	}
 	s.inflight.Add(1)
 	go func() {
 		defer s.inflight.Done()
-		c.runInlinePrompt(uri, lineIdx, tag.text)
-		c.finishPrompt(key)
+		c.runInlinePrompt(uri, cand.idx, cand.tag.text)
+		c.finishPrompt(cand.key)
 	}()
-	return true
 }
 
+// parseChatPromptLine reports whether raw ends in a chat trigger: a
+// configured prefix followed by the (possibly multi-character) suffix.
 func parseChatPromptLine(raw string, suffix string, prefixes []string) (chatPromptLine, bool) {
 	if suffix == "" {
 		return chatPromptLine{}, false
@@ -91,19 +142,16 @@ func parseChatPromptLine(raw string, suffix string, prefixes []string) (chatProm
 		return chatPromptLine{}, false
 	}
 	last := findLastNonSpaceIndex(raw)
-	if last < 0 || string(raw[last]) != suffix {
+	if last < 0 || !strings.HasSuffix(raw[:last+1], suffix) {
 		return chatPromptLine{}, false
 	}
 	removeCount := len(suffix)
-	baseEnd := last + 1 - removeCount
-	if baseEnd < 0 {
-		return chatPromptLine{}, false
-	}
-	prompt := strings.TrimSpace(raw[:baseEnd])
+	base := raw[:last+1-removeCount]
+	prompt := strings.TrimSpace(base)
 	if prompt == "" {
 		return chatPromptLine{}, false
 	}
-	if !isSlashCommand(prompt) && !hasTriggerPrefix(raw, last, prefixes) {
+	if !isSlashCommand(prompt) && !hasTriggerPrefix(base, prefixes) {
 		return chatPromptLine{}, false
 	}
 	return chatPromptLine{lastNonSpace: last, removeCount: removeCount, prompt: prompt}, true
@@ -128,13 +176,11 @@ func findLastNonSpaceIndex(raw string) int {
 	return -1
 }
 
-func hasTriggerPrefix(raw string, suffixIdx int, prefixes []string) bool {
-	if suffixIdx < 1 {
-		return false
-	}
-	prev := string(raw[suffixIdx-1])
+// hasTriggerPrefix reports whether base (the line up to the chat suffix)
+// ends in one of the configured, possibly multi-character, prefixes.
+func hasTriggerPrefix(base string, prefixes []string) bool {
 	for _, pfx := range prefixes {
-		if prev == pfx {
+		if pfx != "" && strings.HasSuffix(base, pfx) {
 			return true
 		}
 	}
@@ -322,7 +368,10 @@ func (c *chatService) runInlinePrompt(uri string, lineIdx int, tagText string) b
 	docStr := s.completion.buildDocString(p, above, current, below, funcCtx)
 	newFunc := s.isDefiningNewFunction(uri, p.Position)
 	extra, hasExtra := s.buildAdditionalContext(newFunc, uri, p.Position)
-	items, ok, _ := s.completion.tryLLMCompletion(p, above, current, below, funcCtx, docStr, hasExtra, extra)
+	// The tag is replaced below, so the items must not fold marker removals
+	// into their edit text.
+	ctx := withoutPromptRemovals(s.baseContext())
+	items, ok, _ := s.completion.tryLLMCompletionIn(ctx, p, above, current, below, funcCtx, docStr, hasExtra, extra)
 	if !ok || len(items) == 0 || items[0].TextEdit == nil {
 		s.notifyLLMFailure("inline prompt", nil)
 		return false
@@ -429,13 +478,14 @@ func (c *chatService) stripTrailingTrigger(sx string) string {
 	if len(trim) == 0 {
 		return sx
 	}
-	_, prefixes, suffixChar := c.srv.chatConfig()
-	if len(trim) >= 2 && suffixChar != 0 && trim[len(trim)-1] == suffixChar {
-		prev := string(trim[len(trim)-2])
-		for _, pf := range prefixes {
-			if prev == pf {
-				return strings.TrimRight(trim[:len(trim)-1], " \t")
-			}
+	suffix, prefixes, suffixChar := c.srv.chatConfig()
+	if suffix == "" {
+		suffix = string(suffixChar)
+	}
+	if len(trim) > len(suffix) && strings.HasSuffix(trim, suffix) {
+		base := trim[:len(trim)-len(suffix)]
+		if hasTriggerPrefix(base, prefixes) {
+			return strings.TrimRight(base, " \t")
 		}
 	}
 	last := trim[len(trim)-1]

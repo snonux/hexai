@@ -33,11 +33,20 @@ func main() {
 	// the LSP serve loop and any in-flight LLM requests are torn down cleanly.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go restoreSignalsOnCancel(ctx, stop)
 
 	path := strings.TrimSpace(*configPath)
 	if err := hexailsp.RunWithConfig(ctx, *logPath, path, os.Stdin, os.Stdout, os.Stderr); err != nil {
 		log.Fatalf("server error: %v", err)
 	}
+}
+
+// restoreSignalsOnCancel calls stop once ctx is cancelled by the first
+// signal, restoring the default signal behaviour so that a second
+// SIGINT/SIGTERM terminates the process even if shutdown hangs.
+func restoreSignalsOnCancel(ctx context.Context, stop context.CancelFunc) {
+	<-ctx.Done()
+	stop()
 }
 
 // defaultLogPath returns the default LSP log file path in the state directory.

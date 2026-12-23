@@ -34,6 +34,9 @@ type completionPlan struct {
 	inParams     bool
 	manualInvoke bool
 	cacheKey     string
+	// skipRemovals leaves inline prompt marker removal out of the items'
+	// edits (see withoutPromptRemovals).
+	skipRemovals bool
 }
 
 type completionJobResult struct {
@@ -68,7 +71,7 @@ func (cs *completionService) handleCompletion(req Request) {
 			tk, tch, p.TextDocument.URI, p.Position.Line, p.Position.Character)
 		above, current, below, funcCtx := s.lineContext(p.TextDocument.URI, p.Position)
 		docStr = cs.buildDocString(p, above, current, below, funcCtx)
-		if s.logContext {
+		if s.logContextEnabled() {
 			cs.logCompletionContext(p, above, current, below, funcCtx)
 		}
 		if s.hasLLMTarget(surfaceCompletion) {
@@ -155,7 +158,7 @@ func (cs *completionService) tryLLMCompletionIn(parent context.Context, p Comple
 	var cancelOnce sync.Once
 	end := func() { cancelOnce.Do(cancel) }
 
-	plan, items, handled := cs.prepareCompletionPlan(p, above, current, below, funcCtx, docStr, hasExtra, extraText)
+	plan, items, handled := cs.prepareCompletionPlan(p, above, current, below, funcCtx, docStr, hasExtra, extraText, promptRemovalsSkipped(parent))
 	if handled {
 		end()
 		return items, true, false
@@ -293,20 +296,21 @@ func (cs *completionService) collectFirstCompletion(results <-chan completionJob
 	close(firstCh)
 }
 
-func (cs *completionService) prepareCompletionPlan(p CompletionParams, above, current, below, funcCtx, docStr string, hasExtra bool, extraText string) (completionPlan, []CompletionItem, bool) {
+func (cs *completionService) prepareCompletionPlan(p CompletionParams, above, current, below, funcCtx, docStr string, hasExtra bool, extraText string, skipRemovals bool) (completionPlan, []CompletionItem, bool) {
 	s := cs.srv
 	plan := completionPlan{
-		params:    p,
-		above:     above,
-		current:   current,
-		below:     below,
-		funcCtx:   funcCtx,
-		docStr:    docStr,
-		hasExtra:  hasExtra,
-		extraText: extraText,
+		params:       p,
+		above:        above,
+		current:      current,
+		below:        below,
+		funcCtx:      funcCtx,
+		docStr:       docStr,
+		hasExtra:     hasExtra,
+		extraText:    extraText,
+		skipRemovals: skipRemovals,
 	}
-	openStr, _, openChar, closeChar := s.inlineMarkers()
-	plan.inlinePrompt = lineHasInlinePrompt(current, openStr, openChar, closeChar)
+	m := s.markerSet()
+	plan.inlinePrompt = m.hasInlinePrompt(current)
 	if !plan.inlinePrompt && !s.isTriggerEvent(p, current) {
 		logging.Logf("lsp ", "%scompletion skip=no-trigger line=%d char=%d current=%q%s", logging.AnsiYellow, p.Position.Line, p.Position.Character, trimLen(current), logging.AnsiBase)
 		return plan, []CompletionItem{}, true
@@ -317,10 +321,14 @@ func (cs *completionService) prepareCompletionPlan(p CompletionParams, above, cu
 	plan.inParams = inParamList(current, utf16OffsetToByteOffset(current, p.Position.Character))
 	plan.manualInvoke = parseManualInvoke(p.Context)
 	plan.cacheKey = s.completionCacheKey(p, above, current, below, funcCtx, plan.inParams, hasExtra, extraText)
+	if plan.skipRemovals {
+		// Pending items were built with prompt removals folded in.
+		plan.cacheKey += "\x1fno-removals"
+	}
 	if pending := s.takePendingCompletion(plan.cacheKey); len(pending) > 0 {
 		return plan, pending, true
 	}
-	if isBareDoubleOpen(current, openStr, openChar, closeChar) || isBareDoubleOpen(below, openStr, openChar, closeChar) {
+	if m.isBareDoubleOpen(current) || m.isBareDoubleOpen(below) {
 		logging.Logf("lsp ", "%scompletion skip=empty-double-semicolon line=%d char=%d current=%q%s", logging.AnsiYellow, p.Position.Line, p.Position.Character, trimLen(current), logging.AnsiBase)
 		return plan, []CompletionItem{}, true
 	}
@@ -346,7 +354,7 @@ func (cs *completionService) runCompletionForSpec(ctx context.Context, plan comp
 				plan.params.TextDocument.URI, plan.params.Position.Line, plan.params.Position.Character,
 				logging.AnsiGreen, logging.PreviewForLog(cached), logging.AnsiBase)
 			detail := fmt.Sprintf("Hexai %s:%s", target.Name, modelKey)
-			items := s.makeCompletionItems(cached, plan.inParams, plan.current, plan.params, plan.docStr, detail, sortPrefix)
+			items := s.makeCompletionItems(plan, cached, detail, sortPrefix)
 			return items, true
 		}
 	}
@@ -412,7 +420,7 @@ func (cs *completionService) executeChatCompletion(ctx context.Context, plan com
 	providerKey := providerName
 	cacheKey := completionTargetCacheKey(plan.cacheKey, providerKey, modelUsed)
 	s.completionCachePut(cacheKey, cleaned)
-	items := s.makeCompletionItems(cleaned, plan.inParams, plan.current, plan.params, plan.docStr, detail, sortPrefix)
+	items := s.makeCompletionItems(plan, cleaned, detail, sortPrefix)
 	return items, true
 }
 
@@ -447,17 +455,12 @@ func (cs *completionService) shouldSuppressForChatTriggerEOL(current string, p C
 	if suffix == "" {
 		return false
 	}
-	if strings.HasSuffix(t, suffix) {
-		if len(t) < len(suffix)+1 {
-			return false
-		}
-		prev := string(t[len(t)-len(suffix)-1])
-		for _, pf := range prefixes {
-			if prev == pf {
-				logging.Logf("lsp ", "completion skip=chat-trigger-eol uri=%s line=%d", p.TextDocument.URI, p.Position.Line)
-				return true
-			}
-		}
+	if len(t) <= len(suffix) || !strings.HasSuffix(t, suffix) {
+		return false
+	}
+	if hasTriggerPrefix(t[:len(t)-len(suffix)], prefixes) {
+		logging.Logf("lsp ", "completion skip=chat-trigger-eol uri=%s line=%d", p.TextDocument.URI, p.Position.Line)
+		return true
 	}
 	return false
 }
@@ -513,7 +516,6 @@ func (cs *completionService) postProcessNativeCompletion(raw, current string, ch
 	if cleaned == "" {
 		return ""
 	}
-	openStr, _, openChar, closeChar := s.inlineMarkers()
 	cByte := utf16OffsetToByteOffset(current, charOffset)
 	leftOfCursor := current[:cByte]
 	cleaned = stripDuplicateAssignmentPrefix(leftOfCursor, cleaned)
@@ -524,7 +526,7 @@ func (cs *completionService) postProcessNativeCompletion(raw, current string, ch
 	if cleaned == "" {
 		return ""
 	}
-	if strings.TrimSpace(cleaned) != "" && hasDoubleOpenTrigger(current, openStr, openChar, closeChar) {
+	if strings.TrimSpace(cleaned) != "" && s.markerSet().hasDoubleOpen(current) {
 		if indent := leadingIndent(current); indent != "" {
 			cleaned = applyIndent(indent, cleaned)
 		}
@@ -548,11 +550,14 @@ func (cs *completionService) tryProviderNativeCompletion(ctx context.Context, pl
 	if _, ok := targets[0].Client.(llm.CodeCompleter); !ok {
 		return nil, false
 	}
-	client := targets[0].Client
-	current := plan.current
 	p := plan.params
-	before, after := s.docBeforeAfter(p.TextDocument.URI, p.Position)
-	path := strings.TrimPrefix(p.TextDocument.URI, "file://")
+	// Like the other context builders, respect max_context_tokens (about
+	// four bytes per token) on each side of the cursor.
+	before, after := s.docBeforeAfterLimited(p.TextDocument.URI, p.Position, s.maxContextTokens()*4)
+	path := uriToPath(p.TextDocument.URI)
+	if path == "" {
+		path = p.TextDocument.URI
+	}
 	cfg := s.currentConfig()
 	prompt := renderTemplate(cfg.PromptNativeCompletion, map[string]string{
 		"path":   path,
@@ -565,60 +570,68 @@ func (cs *completionService) tryProviderNativeCompletion(ctx context.Context, pl
 	logging.Logf("lsp ", "completion path=codex provider=%s uri=%s", provider, path)
 	ctx2, cancel2 := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel2()
-	sentBytes := len(prompt) + len(after)
-	modelUsed := targets[0].Model
-	if modelUsed == "" {
-		modelUsed = client.DefaultModel()
-	}
-	tempVal := 0.0
-	if val, ok := chooseSurfaceTemperature(cfg, spec.entry, provider, modelUsed); ok {
-		tempVal = val
-	}
-	suggestions, target, err := llm.CodeCompletion(ctx2, targets[:1], prompt, after, 1, "", tempVal)
-	if err != nil && llm.ShouldFailover(err) && len(targets) > 1 {
-		fallback := targets[1]
-		fallbackTemp := 0.0
-		if value, ok := chooseSurfaceTemperature(cfg, appconfig.SurfaceConfig{Provider: fallback.Name, Model: fallback.Model}, fallback.Name, fallback.Model); ok {
-			fallbackTemp = value
-		}
-		suggestions, target, err = llm.CodeCompletion(ctx2, targets[1:], prompt, after, 1, "", fallbackTemp)
-	}
+	suggestions, target, err := nativeCodeCompletion(ctx2, cfg, spec, targets, provider, prompt, after)
 	if err != nil || len(suggestions) == 0 {
 		if err != nil {
 			logging.Logf("lsp ", "completion path=codex error=%v (falling back)", err)
 		}
 		return nil, false
 	}
-	client = target.Client
-	provider = target.Name
 	logFallback(surfaceCompletion, spec, target, "native-fallback")
-	modelUsed = target.Model
+	return cs.finishNativeCompletion(ctx2, plan, target, len(prompt)+len(after), suggestions[0], sortPrefix)
+}
+
+// nativeCodeCompletion asks the primary target for a native completion and,
+// on a failover-worthy error, the fallback target.
+func nativeCodeCompletion(ctx context.Context, cfg appconfig.App, spec requestSpec, targets []llm.Target, provider, prompt, after string) ([]string, llm.Target, error) {
+	modelUsed := targets[0].Model
+	if modelUsed == "" {
+		modelUsed = targets[0].Client.DefaultModel()
+	}
+	tempVal := 0.0
+	if val, ok := chooseSurfaceTemperature(cfg, spec.entry, provider, modelUsed); ok {
+		tempVal = val
+	}
+	suggestions, target, err := llm.CodeCompletion(ctx, targets[:1], prompt, after, 1, "", tempVal)
+	if err != nil && llm.ShouldFailover(err) && len(targets) > 1 {
+		fallback := targets[1]
+		fallbackTemp := 0.0
+		if value, ok := chooseSurfaceTemperature(cfg, appconfig.SurfaceConfig{Provider: fallback.Name, Model: fallback.Model}, fallback.Name, fallback.Model); ok {
+			fallbackTemp = value
+		}
+		suggestions, target, err = llm.CodeCompletion(ctx, targets[1:], prompt, after, 1, "", fallbackTemp)
+	}
+	return suggestions, target, err
+}
+
+// finishNativeCompletion records stats for a native completion, caches the
+// cleaned suggestion and builds the completion items.
+func (cs *completionService) finishNativeCompletion(ctx context.Context, plan completionPlan, target llm.Target, sentBytes int, suggestion, sortPrefix string) ([]CompletionItem, bool) {
+	s := cs.srv
+	client := target.Client
+	modelUsed := target.Model
 	if modelUsed == "" {
 		modelUsed = client.DefaultModel()
 	}
+	provider := target.Name
 	if provider == "" {
 		provider = client.Name()
 	}
 	s.incSentCounters(sentBytes)
-	s.incRecvCounters(len(suggestions[0]))
+	s.incRecvCounters(len(suggestion))
 	// Update global stats cache; log but don't fail on stats errors
-	if err := stats.Update(ctx2, provider, modelUsed, sentBytes, len(suggestions[0])); err != nil {
+	if err := stats.Update(ctx, provider, modelUsed, sentBytes, len(suggestion)); err != nil {
 		logging.Logf("lsp ", "stats update error: %v", err)
 	}
 	s.logLLMStatsFor(provider, modelUsed)
-	cleaned := cs.postProcessNativeCompletion(suggestions[0], current, p.Position.Character)
+	cleaned := cs.postProcessNativeCompletion(suggestion, plan.current, plan.params.Position.Character)
 	if cleaned == "" {
 		return nil, false
 	}
-	label := target.Name
-	if label == "" {
-		label = client.Name()
-	}
-	detail := fmt.Sprintf("Hexai %s:%s", label, modelUsed)
-	cacheKey := completionTargetCacheKey(plan.cacheKey, label, modelUsed)
+	detail := fmt.Sprintf("Hexai %s:%s", provider, modelUsed)
+	cacheKey := completionTargetCacheKey(plan.cacheKey, provider, modelUsed)
 	s.completionCachePut(cacheKey, cleaned)
-	items := s.makeCompletionItems(cleaned, plan.inParams, current, p, plan.docStr, detail, sortPrefix)
-	return items, true
+	return s.makeCompletionItems(plan, cleaned, detail, sortPrefix), true
 }
 
 // waitForDebounce sleeps until there has been no input activity for at least
@@ -698,8 +711,7 @@ func (cs *completionService) postProcessCompletion(text string, leftOfCursor str
 	if cleaned != "" {
 		cleaned = stripDuplicateGeneralPrefix(leftOfCursor, cleaned)
 	}
-	openStr, _, openChar, closeChar := s.inlineMarkers()
-	if cleaned != "" && hasDoubleOpenTrigger(currentLine, openStr, openChar, closeChar) {
+	if cleaned != "" && s.markerSet().hasDoubleOpen(currentLine) {
 		if indent := leadingIndent(currentLine); indent != "" {
 			cleaned = applyIndent(indent, cleaned)
 		}

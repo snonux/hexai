@@ -51,17 +51,19 @@ func TestHandleCompletionInlinePromptDoubleArrow(t *testing.T) {
 	if got := strings.TrimSpace(item.Label); got == "" {
 		t.Fatalf("expected label for inline completion")
 	}
-	if len(item.AdditionalTextEdits) == 0 {
-		t.Fatalf("expected removal edits for inline prompt")
+	// The whole-line prompt removal overlaps the completion edit, so it is
+	// folded into the main edit instead of an overlapping additional edit.
+	if len(item.AdditionalTextEdits) != 0 {
+		t.Fatalf("expected no overlapping additional edits, got %+v", item.AdditionalTextEdits)
 	}
-	found := false
-	for _, edit := range item.AdditionalTextEdits {
-		if edit.Range.Start.Line == 0 && edit.Range.End.Line == 0 && edit.Range.Start.Character == 0 && edit.Range.End.Character == len(line) {
-			found = true
-			break
-		}
+	te := item.TextEdit
+	if te == nil || te.Range.Start.Character != 0 || te.Range.End.Character != len(line) {
+		t.Fatalf("expected the main edit to replace the whole prompt line, got %+v", te)
 	}
-	if !found {
-		t.Fatalf("inline prompt removal edit missing: %+v", item.AdditionalTextEdits)
+	if te.NewText != "Здравей свят" {
+		t.Fatalf("expected only the completion text, got %q", te.NewText)
+	}
+	if item.FilterText != line {
+		t.Fatalf("expected filter text to match the replaced range, got %q", item.FilterText)
 	}
 }

@@ -61,13 +61,13 @@ func (s *Server) writeMessage(v any) {
 		logging.Logf("lsp ", "marshal error: %v", err)
 		return
 	}
-	header := fmt.Sprintf("Content-Length: %d\r\n\r\n", len(data))
-	if _, err := io.WriteString(s.out, header); err != nil {
-		logging.Logf("lsp ", "write header error: %v", err)
-		return
-	}
-	if _, err := s.out.Write(data); err != nil {
-		logging.Logf("lsp ", "write body error: %v", err)
-		return
+	// Write header and body with a single call (one syscall on stdout).
+	buf := make([]byte, 0, len(data)+32)
+	buf = append(buf, "Content-Length: "...)
+	buf = strconv.AppendInt(buf, int64(len(data)), 10)
+	buf = append(buf, "\r\n\r\n"...)
+	buf = append(buf, data...)
+	if _, err := s.out.Write(buf); err != nil {
+		logging.Logf("lsp ", "write message error: %v", err)
 	}
 }

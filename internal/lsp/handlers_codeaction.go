@@ -16,22 +16,18 @@ import (
 	"git.buetow.org/hexai/internal/logging"
 )
 
+// codeActionPayload is the Data carried by a deferred code action. The
+// selection is not sent to the client (it may be large and would be repeated
+// for every offered action); resolveCodeAction extracts it again from the
+// document range. Selection is still honoured when present, for clients
+// holding actions built by older versions.
 type codeActionPayload struct {
 	Type        string       `json:"type"`
-	ID          string       `json:"id"`
+	ID          string       `json:"id,omitempty"`
 	URI         string       `json:"uri"`
 	Range       Range        `json:"range"`
 	Instruction string       `json:"instruction,omitempty"`
-	Selection   string       `json:"selection"`
-	Diagnostics []Diagnostic `json:"diagnostics,omitempty"`
-}
-
-type customActionPayload struct {
-	Type        string       `json:"type"`
-	ID          string       `json:"id"`
-	URI         string       `json:"uri"`
-	Range       Range        `json:"range"`
-	Selection   string       `json:"selection"`
+	Selection   string       `json:"selection,omitempty"`
 	Diagnostics []Diagnostic `json:"diagnostics,omitempty"`
 }
 
@@ -124,23 +120,22 @@ func (s *Server) appendCustomActions(actions *[]CodeAction, p CodeActionParams, 
 
 		scope := strings.TrimSpace(strings.ToLower(ca.Scope))
 		if scope == "diagnostics" {
-			s.appendCustomActionForDiagnostics(actions, p, sel, diags, ca, title)
+			s.appendCustomActionForDiagnostics(actions, p, diags, ca, title)
 		} else {
 			s.appendCustomActionForSelection(actions, p, sel, ca, title)
 		}
 	}
 }
 
-func (s *Server) appendCustomActionForDiagnostics(actions *[]CodeAction, p CodeActionParams, sel string, diags []Diagnostic, ca appconfig.CustomAction, title string) {
+func (s *Server) appendCustomActionForDiagnostics(actions *[]CodeAction, p CodeActionParams, diags []Diagnostic, ca appconfig.CustomAction, title string) {
 	if len(diags) == 0 {
 		return
 	}
-	payload := customActionPayload{
+	payload := codeActionPayload{
 		Type:        "custom",
 		ID:          ca.ID,
 		URI:         p.TextDocument.URI,
 		Range:       p.Range,
-		Selection:   sel,
 		Diagnostics: diags,
 	}
 	if raw, ok := s.marshalCodeActionData(payload); ok {
@@ -153,12 +148,11 @@ func (s *Server) appendCustomActionForSelection(actions *[]CodeAction, p CodeAct
 	if strings.TrimSpace(sel) == "" {
 		return
 	}
-	payload := customActionPayload{
-		Type:      "custom",
-		ID:        ca.ID,
-		URI:       p.TextDocument.URI,
-		Range:     p.Range,
-		Selection: sel,
+	payload := codeActionPayload{
+		Type:  "custom",
+		ID:    ca.ID,
+		URI:   p.TextDocument.URI,
+		Range: p.Range,
 	}
 	if raw, ok := s.marshalCodeActionData(payload); ok {
 		kind := s.resolveCodeActionKind(ca.Kind, "refactor")
@@ -220,7 +214,7 @@ func buildSimplifyActions(s *Server, p CodeActionParams, selection string) []Cod
 }
 
 func buildCustomActions(s *Server, p CodeActionParams, selection string) []CodeAction {
-	actions := make([]CodeAction, 0, len(s.customActions()))
+	var actions []CodeAction
 	s.appendCustomActions(&actions, p, selection)
 	return actions
 }
@@ -304,12 +298,7 @@ func (s *Server) buildSimplifyCodeAction(p CodeActionParams, sel string) *CodeAc
 	if strings.TrimSpace(sel) == "" {
 		return nil
 	}
-	payload := struct {
-		Type      string `json:"type"`
-		URI       string `json:"uri"`
-		Range     Range  `json:"range"`
-		Selection string `json:"selection"`
-	}{Type: "simplify", URI: p.TextDocument.URI, Range: p.Range, Selection: sel}
+	payload := codeActionPayload{Type: "simplify", URI: p.TextDocument.URI, Range: p.Range}
 	raw, ok := s.marshalCodeActionData(payload)
 	if !ok {
 		return nil
@@ -319,14 +308,8 @@ func (s *Server) buildSimplifyCodeAction(p CodeActionParams, sel string) *CodeAc
 }
 
 func (s *Server) buildRewriteCodeAction(p CodeActionParams, sel string) *CodeAction {
-	if instr, cleaned := s.instructionFromSelection(sel); strings.TrimSpace(instr) != "" {
-		payload := struct {
-			Type        string `json:"type"`
-			URI         string `json:"uri"`
-			Range       Range  `json:"range"`
-			Instruction string `json:"instruction"`
-			Selection   string `json:"selection"`
-		}{Type: "rewrite", URI: p.TextDocument.URI, Range: p.Range, Instruction: instr, Selection: cleaned}
+	if instr, _ := s.instructionFromSelection(sel); strings.TrimSpace(instr) != "" {
+		payload := codeActionPayload{Type: "rewrite", URI: p.TextDocument.URI, Range: p.Range, Instruction: instr}
 		raw, ok := s.marshalCodeActionData(payload)
 		if !ok {
 			return nil
@@ -337,18 +320,12 @@ func (s *Server) buildRewriteCodeAction(p CodeActionParams, sel string) *CodeAct
 	return nil
 }
 
-func (s *Server) buildDiagnosticsCodeAction(p CodeActionParams, sel string) *CodeAction {
+func (s *Server) buildDiagnosticsCodeAction(p CodeActionParams, _ string) *CodeAction {
 	diags := s.diagnosticsInRange(p.Context, p.Range)
 	if len(diags) == 0 {
 		return nil
 	}
-	payload := struct {
-		Type        string       `json:"type"`
-		URI         string       `json:"uri"`
-		Range       Range        `json:"range"`
-		Selection   string       `json:"selection"`
-		Diagnostics []Diagnostic `json:"diagnostics"`
-	}{Type: "diagnostics", URI: p.TextDocument.URI, Range: p.Range, Selection: sel, Diagnostics: diags}
+	payload := codeActionPayload{Type: "diagnostics", URI: p.TextDocument.URI, Range: p.Range, Diagnostics: diags}
 	raw, ok := s.marshalCodeActionData(payload)
 	if !ok {
 		return nil
@@ -369,7 +346,26 @@ func (s *Server) resolveCodeAction(ca CodeAction) (CodeAction, bool) {
 	if !found {
 		return ca, false
 	}
+	if payload.Selection == "" && payload.Type != "go_test" {
+		payload.Selection = s.payloadSelection(payload)
+	}
 	return handler.Resolve(s, ca, payload)
+}
+
+// payloadSelection extracts the selected text of payload from the document.
+// For a rewrite the instruction marker is removed from it, as when the
+// action was offered.
+func (s *Server) payloadSelection(payload codeActionPayload) string {
+	d := s.getDocument(payload.URI)
+	if d == nil {
+		_, lines := s.loadFileText(payload.URI)
+		d = &document{lines: lines}
+	}
+	sel := extractRangeText(d, payload.Range)
+	if payload.Type == "rewrite" {
+		_, sel = s.instructionFromSelection(sel)
+	}
+	return sel
 }
 
 func decodeCodeActionPayload(raw json.RawMessage) (codeActionPayload, bool) {
@@ -540,11 +536,8 @@ func greaterPos(p, q Position) bool {
 
 func (s *Server) buildGoUnitTestCodeAction(p CodeActionParams) *CodeAction {
 	uri := p.TextDocument.URI
-	if uri == "" || !strings.HasSuffix(strings.TrimPrefix(uri, "file://"), ".go") {
-		return nil
-	}
-	// Skip if already a _test.go file
-	if strings.HasSuffix(strings.TrimPrefix(uri, "file://"), "_test.go") {
+	// Only offer for non-test Go files.
+	if !isNonTestGoFile(uriToPath(uri)) {
 		return nil
 	}
 	// Heuristic: only offer when a function context is found above the cursor
@@ -552,11 +545,7 @@ func (s *Server) buildGoUnitTestCodeAction(p CodeActionParams) *CodeAction {
 	if !strings.Contains(funcCtx, "func ") {
 		return nil
 	}
-	payload := struct {
-		Type  string `json:"type"`
-		URI   string `json:"uri"`
-		Range Range  `json:"range"`
-	}{Type: "go_test", URI: uri, Range: p.Range}
+	payload := codeActionPayload{Type: "go_test", URI: uri, Range: p.Range}
 	raw, ok := s.marshalCodeActionData(payload)
 	if !ok {
 		return nil
@@ -565,20 +554,13 @@ func (s *Server) buildGoUnitTestCodeAction(p CodeActionParams) *CodeAction {
 	return &ca
 }
 
-// buildDocumentCodeAction offers to document the selected code by injecting comments.
+// buildDocumentCodeAction offers to document the selected code by injecting
+// comments. handleCodeAction already checked that an LLM target is available.
 func (s *Server) buildDocumentCodeAction(p CodeActionParams, sel string) *CodeAction {
-	if !s.hasLLMTarget(surfaceCodeAction) {
-		return nil
-	}
 	if strings.TrimSpace(sel) == "" {
 		return nil
 	}
-	payload := struct {
-		Type      string `json:"type"`
-		URI       string `json:"uri"`
-		Range     Range  `json:"range"`
-		Selection string `json:"selection"`
-	}{Type: "document", URI: p.TextDocument.URI, Range: p.Range, Selection: sel}
+	payload := codeActionPayload{Type: "document", URI: p.TextDocument.URI, Range: p.Range}
 	raw, ok := s.marshalCodeActionData(payload)
 	if !ok {
 		return nil
@@ -609,7 +591,7 @@ type goTestTarget struct {
 }
 
 func (s *Server) resolveGoTestTarget(uri string, pos Position) (goTestTarget, bool) {
-	path := strings.TrimPrefix(uri, "file://")
+	path := uriToPath(uri)
 	if !isNonTestGoFile(path) {
 		return goTestTarget{}, false
 	}
@@ -630,7 +612,7 @@ func (s *Server) resolveGoTestTarget(uri string, pos Position) (goTestTarget, bo
 	return goTestTarget{
 		path:     path,
 		testPath: testPath,
-		testURI:  "file://" + testPath,
+		testURI:  pathToURI(testPath),
 		pkg:      parseGoPackageName(lines),
 		testFunc: testFunc,
 	}, true
@@ -659,7 +641,8 @@ func appendInsertPosition(lines []string) (int, int) {
 		return 0, 0
 	}
 	lineIdx := len(lines) - 1
-	return lineIdx, len(lines[lineIdx])
+	// LSP characters are UTF-16 code units, not bytes.
+	return lineIdx, byteOffsetToUTF16(lines[lineIdx], len(lines[lineIdx]))
 }
 
 func appendInsertText(lines []string, testFunc string) string {
@@ -710,7 +693,10 @@ func (s *Server) loadFileText(uri string) (string, []string) {
 	if d := s.getDocument(uri); d != nil {
 		return d.text, append([]string{}, d.lines...)
 	}
-	path := strings.TrimPrefix(uri, "file://")
+	path := uriToPath(uri)
+	if path == "" {
+		return "", nil
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return "", nil

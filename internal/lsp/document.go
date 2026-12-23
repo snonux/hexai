@@ -109,7 +109,7 @@ func (s *Server) isDefiningNewFunction(uri string, pos Position) bool {
 				return false // body started on a previous line
 			}
 			// same line as cursor: if brace position < cursor character, then already in body
-			if pos.Character > brace {
+			if utf16OffsetToByteOffset(line, pos.Character) > brace {
 				return false
 			}
 		}
@@ -129,7 +129,7 @@ func hasAny(s string, needles []string) bool {
 func trimLen(s string) string {
 	s = strings.TrimSpace(s)
 	if len(s) > 200 {
-		return s[:200] + "…"
+		return headAtRune(s, 200) + "…"
 	}
 	return s
 }

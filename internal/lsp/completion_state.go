@@ -14,9 +14,14 @@ type completionState struct {
 	compCache           map[string]string
 	compCacheOrder      []string
 	pendingCompletions  map[string][]CompletionItem
+	pendingOrder        []string // insertion order of pendingCompletions keys
 	lastLLMCall         time.Time
 	completionsDisabled bool
 }
+
+// maxPendingCompletions bounds pendingCompletions: entries whose follow-up
+// request never arrives would otherwise accumulate for the whole session.
+const maxPendingCompletions = 16
 
 func newCompletionState() completionState {
 	return completionState{
@@ -36,7 +41,24 @@ func (s *completionState) storePendingCompletion(key string, items []CompletionI
 	if s.pendingCompletions == nil {
 		s.pendingCompletions = make(map[string][]CompletionItem)
 	}
+	if _, exists := s.pendingCompletions[key]; !exists {
+		s.pendingOrder = append(s.pendingOrder, key)
+	}
 	s.pendingCompletions[key] = cpy
+	for len(s.pendingOrder) > maxPendingCompletions {
+		delete(s.pendingCompletions, s.pendingOrder[0])
+		s.pendingOrder = s.pendingOrder[1:]
+	}
+}
+
+// removePendingOrderLocked drops key from pendingOrder.
+func (s *completionState) removePendingOrderLocked(key string) {
+	for i, k := range s.pendingOrder {
+		if k == key {
+			s.pendingOrder = append(s.pendingOrder[:i], s.pendingOrder[i+1:]...)
+			return
+		}
+	}
 }
 
 func (s *completionState) setCompletionsDisabled(disabled bool) bool {
@@ -64,6 +86,7 @@ func (s *completionState) takePendingCompletion(key string) []CompletionItem {
 		return nil
 	}
 	delete(s.pendingCompletions, key)
+	s.removePendingOrderLocked(key)
 	cpy := make([]CompletionItem, len(items))
 	copy(cpy, items)
 	return cpy

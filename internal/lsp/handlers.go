@@ -51,8 +51,7 @@ func (s *Server) findFirstInstructionInLine(line string) (instr string, cleaned 
 		text       string
 	}
 	cands := []cand{}
-	openStr, _, openChar, closeChar := s.inlineMarkers()
-	if t, l, r, ok := findStrictInlineTag(line, openStr, openChar, closeChar); ok {
+	if t, l, r, ok := s.markerSet().strictTag(line); ok {
 		cands = append(cands, cand{start: l, end: r, text: t})
 	}
 	if i := strings.Index(line, "/*"); i >= 0 {
@@ -135,7 +134,7 @@ func (s *Server) completionCacheKey(p CompletionParams, above, current, below, f
 // the completion was triggered by one of our configured trigger characters or by a manual
 // invoke. Returns (result, decided): decided=true means the caller should use result
 // directly; decided=false means the context was absent or inconclusive (TriggerKind 3).
-func (s *Server) checkTriggerFromContext(p CompletionParams, current string, open string, openChar, closeChar byte, doubleSeqs, triggerChars []string) (result bool, decided bool) {
+func (s *Server) checkTriggerFromContext(p CompletionParams, current string, m inlineMarkerSet, triggerChars []string) (result bool, decided bool) {
 	if p.Context == nil {
 		return false, false
 	}
@@ -156,7 +155,7 @@ func (s *Server) checkTriggerFromContext(p CompletionParams, current string, ope
 		}
 	}
 	// Bare double-open markers must not be treated as a trigger source.
-	if containsAny(current, doubleSeqs) && !hasDoubleOpenTrigger(current, open, openChar, closeChar) {
+	if containsAny(current, m.doubleSeqs) && !m.hasDoubleOpen(current) {
 		return false, true
 	}
 	// TriggerKind 1 = Invoked (manual). Always allow.
@@ -183,14 +182,14 @@ func (s *Server) checkTriggerFromContext(p CompletionParams, current string, ope
 // checkTriggerFromCursorChar is the fallback check that looks at the character
 // immediately to the left of the cursor position to decide whether it matches a
 // configured trigger character.
-func (s *Server) checkTriggerFromCursorChar(p CompletionParams, current string, open string, openChar, closeChar byte, doubleSeqs, triggerChars []string) bool {
+func (s *Server) checkTriggerFromCursorChar(p CompletionParams, current string, m inlineMarkerSet, triggerChars []string) bool {
 	// Convert UTF-16 offset to byte offset for correct multi-byte handling.
 	byteIdx := utf16OffsetToByteOffset(current, p.Position.Character)
 	if byteIdx <= 0 || byteIdx > len(current) {
 		return false
 	}
 	// Bare double-open should not trigger via fallback char check either.
-	if containsAny(current, doubleSeqs) && !hasDoubleOpenTrigger(current, open, openChar, closeChar) {
+	if containsAny(current, m.doubleSeqs) && !m.hasDoubleOpen(current) {
 		return false
 	}
 	r, _ := utf8.DecodeLastRuneInString(current[:byteIdx])
@@ -208,38 +207,14 @@ func (s *Server) checkTriggerFromCursorChar(p CompletionParams, current string, 
 // CompletionContext if provided and also falls back to inspecting the character
 // immediately to the left of the cursor.
 func (s *Server) isTriggerEvent(p CompletionParams, current string) bool {
-	open, _, openChar, closeChar := s.inlineMarkers()
-	doubleSeqs := doubleOpenSequences(open, openChar, closeChar)
+	m := s.markerSet()
 	triggerChars := s.triggerCharacters()
 	// 1) Inspect LSP completion context if present.
-	if result, decided := s.checkTriggerFromContext(p, current, open, openChar, closeChar, doubleSeqs, triggerChars); decided {
+	if result, decided := s.checkTriggerFromContext(p, current, m, triggerChars); decided {
 		return result
 	}
 	// 2) Fallback: check the character immediately prior to cursor.
-	return s.checkTriggerFromCursorChar(p, current, open, openChar, closeChar, doubleSeqs, triggerChars)
-}
-
-func (s *Server) makeCompletionItems(cleaned string, inParams bool, current string, p CompletionParams, docStr string, detail string, sortPrefix string) []CompletionItem {
-	te, filter := computeTextEditAndFilter(cleaned, inParams, current, p)
-	rm := s.collectPromptRemovalEdits(p.TextDocument.URI)
-	label := labelForCompletion(te.NewText, filter)
-	if strings.TrimSpace(detail) == "" {
-		detail = "Hexai LLM completion"
-	}
-	if sortPrefix == "" {
-		sortPrefix = "0000"
-	}
-	return []CompletionItem{{
-		Label:               label,
-		Kind:                1,
-		Detail:              detail,
-		InsertTextFormat:    1,
-		FilterText:          strings.TrimLeft(filter, " \t"),
-		TextEdit:            te,
-		AdditionalTextEdits: rm,
-		SortText:            sortPrefix,
-		Documentation:       docStr,
-	}}
+	return s.checkTriggerFromCursorChar(p, current, m, triggerChars)
 }
 
 func containsAny(haystack string, seqs []string) bool {

@@ -43,14 +43,14 @@ func (c *chatService) handleHelpCommand() chatCommandResult {
 
 func (c *chatService) handleReloadCommand() chatCommandResult {
 	s := c.srv
-	if s.configStore == nil {
+	store, loadOpts := s.currentConfigStore()
+	if store == nil {
 		return chatCommandResult{message: "Reload unavailable: no config store"}
 	}
-	loadOpts := s.configLoadOpts
 	loadOpts.IgnoreEnv = true
 	// Tie the reload's blocking file reads to the server context so an
 	// in-progress reload is abandoned if the server is shutting down.
-	changes, err := s.configStore.Reload(s.serverCtx, s.logger, loadOpts)
+	changes, err := store.Reload(s.baseContext(), s.logger, loadOpts)
 	if err != nil {
 		s.logger.Printf("config reload failed: %v", err)
 		return chatCommandResult{message: fmt.Sprintf("Reload failed: %v", err)}

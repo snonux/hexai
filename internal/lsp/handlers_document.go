@@ -52,38 +52,76 @@ func (s *Server) handleDidClose(req Request) {
 // The returned strings are the text before the cursor (inclusive of anything
 // left of the position) and the text after the cursor.
 func (s *Server) docBeforeAfter(uri string, pos Position) (string, string) {
+	return s.docBeforeAfterLimited(uri, pos, 0)
+}
+
+// docBeforeAfterLimited is docBeforeAfter with each side capped at maxBytes
+// (0 means no limit). Whole lines nearest to the cursor are kept, so the cut
+// falls on a line boundary; only the cursor line itself may be cut, and
+// then on a rune boundary. Only the lines that are kept are copied.
+func (s *Server) docBeforeAfterLimited(uri string, pos Position, maxBytes int) (string, string) {
 	d := s.getDocument(uri)
-	if d == nil {
+	if d == nil || len(d.lines) == 0 {
 		return "", ""
 	}
-	// Clamp indices
-	line := pos.Line
-	if line < 0 {
-		line = 0
-	}
-	if line >= len(d.lines) {
-		line = len(d.lines) - 1
-	}
+	line := min(max(pos.Line, 0), len(d.lines)-1)
 	col := 0
 	if pos.Character > 0 {
 		col = utf16OffsetToByteOffset(d.lines[line], pos.Character)
 	}
-	// Build before
+	return textBefore(d.lines, line, col, maxBytes), textAfter(d.lines, line, col, maxBytes)
+}
+
+// textBefore joins lines up to byte col of lines[line], keeping at most
+// maxBytes (0: unlimited) of whole lines nearest to the cursor.
+func textBefore(lines []string, line, col, maxBytes int) string {
+	cur := lines[line][:col]
+	if maxBytes > 0 && len(cur) >= maxBytes {
+		return tailAtRune(cur, maxBytes)
+	}
+	start, size := line, len(cur)
+	for start > 0 {
+		n := len(lines[start-1]) + 1
+		if maxBytes > 0 && size+n > maxBytes {
+			break
+		}
+		size += n
+		start--
+	}
 	var b strings.Builder
-	for i := 0; i < line; i++ {
-		b.WriteString(d.lines[i])
+	b.Grow(size)
+	for i := start; i < line; i++ {
+		b.WriteString(lines[i])
 		b.WriteByte('\n')
 	}
-	b.WriteString(d.lines[line][:col])
-	before := b.String()
-	// Build after
-	var a strings.Builder
-	a.WriteString(d.lines[line][col:])
-	for i := line + 1; i < len(d.lines); i++ {
-		a.WriteByte('\n')
-		a.WriteString(d.lines[i])
+	b.WriteString(cur)
+	return b.String()
+}
+
+// textAfter joins lines from byte col of lines[line] onwards, keeping at most
+// maxBytes (0: unlimited) of whole lines nearest to the cursor.
+func textAfter(lines []string, line, col, maxBytes int) string {
+	cur := lines[line][col:]
+	if maxBytes > 0 && len(cur) >= maxBytes {
+		return headAtRune(cur, maxBytes)
 	}
-	return before, a.String()
+	end, size := line, len(cur)
+	for end+1 < len(lines) {
+		n := len(lines[end+1]) + 1
+		if maxBytes > 0 && size+n > maxBytes {
+			break
+		}
+		size += n
+		end++
+	}
+	var b strings.Builder
+	b.Grow(size)
+	b.WriteString(cur)
+	for i := line + 1; i <= end; i++ {
+		b.WriteByte('\n')
+		b.WriteString(lines[i])
+	}
+	return b.String()
 }
 
 // clientApplyEdit sends a workspace/applyEdit request to the client.
