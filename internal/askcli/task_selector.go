@@ -75,7 +75,7 @@ func (d taskAliasCacheDeps) resolveTaskSelectorFromCache(selector string, allowA
 	}
 
 	now := d.now().UTC()
-	changed := cache.prune(now)
+	changed := cache.prune(now) || cache.repaired
 	uuidFromAlias, aliasFound, aliasChanged := cache.lookupUUIDByAlias(selector, now)
 	aliasForUUID, uuidFound, uuidChanged := cache.lookupAliasByUUID(selector, now)
 	changed = changed || aliasChanged || uuidChanged
@@ -85,40 +85,27 @@ func (d taskAliasCacheDeps) resolveTaskSelectorFromCache(selector string, allowA
 }
 
 // finalizeResolvedTaskSelector applies the lookup results, persisting any
-// LastAccessedAt updates first when changed is true.
+// cache changes (refreshed LastAccessedAt, prune or repair) first when changed
+// is true, whatever the outcome of the lookup.
 func finalizeResolvedTaskSelector(
 	cache *taskAliasCache,
 	path, selector, uuidFromAlias, aliasForUUID string,
 	aliasFound, uuidFound, changed bool,
 ) (resolvedTaskSelector, error) {
-	saveIfChanged := func() error {
-		if !changed {
-			return nil
+	if changed {
+		if err := cache.save(path); err != nil {
+			return resolvedTaskSelector{}, err
 		}
-		return cache.save(path)
 	}
 	switch {
 	case aliasFound && uuidFound && uuidFromAlias != selector:
-		if err := saveIfChanged(); err != nil {
-			return resolvedTaskSelector{}, err
-		}
 		return resolvedTaskSelector{}, fmt.Errorf("task selector %q is ambiguous: it matches alias for %s and UUID %s; use uuid:%s to force UUID", selector, uuidFromAlias, selector, selector)
 	case aliasFound:
-		if err := saveIfChanged(); err != nil {
-			return resolvedTaskSelector{}, err
-		}
 		return resolvedTaskSelector{Input: selector, UUID: uuidFromAlias, Alias: selector, UsedAlias: true}, nil
 	case uuidFound:
-		if err := saveIfChanged(); err != nil {
-			return resolvedTaskSelector{}, err
-		}
 		return resolvedTaskSelector{Input: selector, UUID: selector, Alias: aliasForUUID}, nil
-	}
-	if IsNumericID(selector) {
+	case IsNumericID(selector):
 		return resolvedTaskSelector{}, fmt.Errorf("%s", strings.TrimSpace(RejectNumericID()))
-	}
-	if err := saveIfChanged(); err != nil {
-		return resolvedTaskSelector{}, err
 	}
 	return resolvedTaskSelector{}, fmt.Errorf("task selector %q did not match a known alias; use uuid:%s to force UUID", selector, selector)
 }

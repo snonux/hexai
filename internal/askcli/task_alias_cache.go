@@ -18,6 +18,10 @@ const (
 	taskAliasCacheTTL          = 120 * 24 * time.Hour
 	taskAliasCacheLockFileName = "task-aliases-v2.json.lock"
 	taskAliasCacheLockTimeout  = 30 * time.Second
+	// taskAliasAccessRefresh is how stale LastAccessedAt may get before a
+	// lookup refreshes it. It only feeds the 120-day TTL, so day granularity
+	// is plenty and saves rewriting the cache file on nearly every command.
+	taskAliasAccessRefresh = 24 * time.Hour
 )
 
 type taskAliasCacheDeps struct {
@@ -94,15 +98,12 @@ func (d taskAliasCacheDeps) ensureTaskAliases(tasks []TaskExport) (map[string]st
 
 	now := d.now().UTC()
 	changed := cache.prune(now) || cache.repaired
-	aliases := make(map[string]string, len(tasks))
+	uuids := make([]string, 0, len(tasks))
 	for _, task := range tasks {
-		if task.UUID == "" {
-			continue
-		}
-		alias, updated := cache.ensureAlias(task.UUID, now)
-		aliases[task.UUID] = alias
-		changed = changed || updated
+		uuids = append(uuids, task.UUID)
 	}
+	aliases, updated := cache.ensureAliases(uuids, now)
+	changed = changed || updated
 
 	if !changed {
 		return aliases, nil
@@ -136,10 +137,10 @@ func loadTaskAliasCacheAt(path string) (taskAliasCache, error) {
 	var cache taskAliasCache
 	if err := json.Unmarshal(data, &cache); err != nil {
 		// Cache file is unreadable (e.g. truncated write or duplicate-write
-		// corruption). Discard and start fresh — tasks will get new alias IDs on
-		// the next run, which is preferable to a hard failure.
-		_ = os.Remove(path)
-		return taskAliasCache{}, nil
+		// corruption). Start fresh rather than fail hard, but keep the file
+		// for inspection and continue numbering above every ID it mentions so
+		// old aliases are never handed to different tasks.
+		return recoverCorruptTaskAliasCache(path, data), nil
 	}
 	// Sanitize the loaded cache instead of hard-failing on a single bad entry.
 	// A corrupted/duplicated alias (e.g. from a past bug or a manual edit of the
@@ -289,56 +290,74 @@ func (c *taskAliasCache) prune(now time.Time) bool {
 	return changed
 }
 
-// ensureAlias returns the alias for uuid, creating one if necessary. It uses
-// the byUUID map for O(1) lookup instead of a linear slice scan.
-func (c *taskAliasCache) ensureAlias(uuid string, now time.Time) (string, bool) {
-	if entry, ok := c.byUUID[uuid]; ok {
-		if entry.LastAccessedAt.Equal(now) {
-			return entry.Alias, false
-		}
-		entry.LastAccessedAt = now
-		return entry.Alias, true
+// touch refreshes LastAccessedAt when it is at least taskAliasAccessRefresh
+// old and reports whether it changed.
+func (e *taskAliasCacheEntry) touch(now time.Time) bool {
+	if now.Sub(e.LastAccessedAt) < taskAliasAccessRefresh {
+		return false
 	}
+	e.LastAccessedAt = now
+	return true
+}
 
-	alias := encodeTaskAliasID(c.NextID)
-	c.NextID++
-	c.Entries = append(c.Entries, taskAliasCacheEntry{
-		UUID:           uuid,
-		Alias:          alias,
-		CreatedAt:      now,
-		LastAccessedAt: now,
-	})
-	c.sortEntries()
-	// Rebuild maps after append because sortEntries may reorder the slice and
-	// the previous pointer stored in byUUID for other entries may now be stale.
-	c.rebuildMaps()
-	return alias, true
+// ensureAliases returns the aliases for uuids (empty ones skipped), creating
+// missing ones in input order. New entries are appended first and the slice
+// is sorted and the lookup maps rebuilt once, so assigning n new aliases
+// costs O(n log n) instead of a sort per alias.
+func (c *taskAliasCache) ensureAliases(uuids []string, now time.Time) (map[string]string, bool) {
+	aliases := make(map[string]string, len(uuids))
+	changed := false
+	added := false
+	for _, uuid := range uuids {
+		if uuid == "" {
+			continue
+		}
+		if _, seen := aliases[uuid]; seen {
+			continue
+		}
+		if entry, ok := c.byUUID[uuid]; ok {
+			aliases[uuid] = entry.Alias
+			changed = entry.touch(now) || changed
+			continue
+		}
+		alias := encodeTaskAliasID(c.NextID)
+		c.NextID++
+		c.Entries = append(c.Entries, taskAliasCacheEntry{
+			UUID: uuid, Alias: alias, CreatedAt: now, LastAccessedAt: now,
+		})
+		aliases[uuid] = alias
+		added = true
+	}
+	if added {
+		// Appending may reallocate and sorting reorders the slice, so the
+		// map pointers are rebuilt afterwards.
+		c.sortEntries()
+		c.rebuildMaps()
+		changed = true
+	}
+	return aliases, changed
 }
 
 // lookupUUIDByAlias returns the UUID for the given alias using an O(1) map
 // lookup. Returns (uuid, found, changed) where changed is true when
-// LastAccessedAt was updated.
+// LastAccessedAt was refreshed.
 func (c *taskAliasCache) lookupUUIDByAlias(alias string, now time.Time) (string, bool, bool) {
 	entry, ok := c.byAlias[alias]
 	if !ok {
 		return "", false, false
 	}
-	changed := !entry.LastAccessedAt.Equal(now)
-	entry.LastAccessedAt = now
-	return entry.UUID, true, changed
+	return entry.UUID, true, entry.touch(now)
 }
 
 // lookupAliasByUUID returns the alias for the given UUID using an O(1) map
 // lookup. Returns (alias, found, changed) where changed is true when
-// LastAccessedAt was updated.
+// LastAccessedAt was refreshed.
 func (c *taskAliasCache) lookupAliasByUUID(uuid string, now time.Time) (string, bool, bool) {
 	entry, ok := c.byUUID[uuid]
 	if !ok {
 		return "", false, false
 	}
-	changed := !entry.LastAccessedAt.Equal(now)
-	entry.LastAccessedAt = now
-	return entry.Alias, true, changed
+	return entry.Alias, true, entry.touch(now)
 }
 
 func (c *taskAliasCache) save(path string) error {
@@ -378,6 +397,12 @@ func writeAndCloseTaskAliasTemp(f *os.File, path string, data []byte) error {
 	if err := f.Chmod(0o600); err != nil {
 		_ = f.Close()
 		return fmt.Errorf("chmod task alias cache: %w", err)
+	}
+	// Flush before the rename so a crash cannot leave an empty or partial
+	// file under the final name, which would reset alias numbering.
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("sync task alias cache: %w", err)
 	}
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("close task alias cache temp %s: %w", path, err)

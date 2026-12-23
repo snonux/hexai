@@ -183,20 +183,24 @@ func readStatsFile(path string) File {
 	return sf
 }
 
-// pruneOldEvents removes events older than cutoff in-place.
+// pruneOldEvents removes events older than cutoff in-place. It checks every
+// event rather than stopping at the first recent one: writers on different
+// hosts or with clock adjustments can append out of order.
 func pruneOldEvents(sf *File, cutoff time.Time) {
-	i := 0
-	for ; i < len(sf.Events); i++ {
-		if !sf.Events[i].TS.Before(cutoff) {
-			break
+	kept := sf.Events[:0]
+	for _, ev := range sf.Events {
+		if !ev.TS.Before(cutoff) {
+			kept = append(kept, ev)
 		}
 	}
-	if i > 0 {
-		sf.Events = append([]Event(nil), sf.Events[i:]...)
-	}
+	clear(sf.Events[len(kept):])
+	sf.Events = kept
 }
 
-// writeStatsFileAtomic writes sf to path via a temp file + rename for crash safety.
+// writeStatsFileAtomic writes sf to path via a temp file + rename so readers
+// never see a partial file. It deliberately skips fsync: the file is a
+// short-lived usage cache rewritten on every LLM request, and readStatsFile
+// already recovers from a file lost or emptied by a crash.
 func writeStatsFileAtomic(dir, path string, sf *File) error {
 	tmp, err := os.CreateTemp(dir, fileName+".tmp.")
 	if err != nil {
@@ -205,11 +209,6 @@ func writeStatsFileAtomic(dir, path string, sf *File) error {
 	enc := json.NewEncoder(tmp)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(sf); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmp.Name())
 		return err

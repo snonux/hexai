@@ -33,6 +33,13 @@ type Executor struct {
 	detectProjectRoot projectRootDetector
 	getWorkingDir     workingDirectory
 	runCommand        commandRunner
+	// detectRepoContext, when set, replaces detectRepoRoot and may also
+	// report the common git directory, saving the separate git calls for the
+	// project root and the repo lock.
+	detectRepoContext repoContextDetector
+	// memo caches the task binary and repo context across Runs; nil disables
+	// caching.
+	memo *executorMemo
 }
 
 // NewExecutor constructs an Executor that invokes Taskwarrior via the given command name.
@@ -44,17 +51,30 @@ func NewExecutor(commandName string) Executor {
 		detectProjectRoot: mainWorktreeRoot,
 		getWorkingDir:     os.Getwd,
 		runCommand:        runTaskCommand,
+		detectRepoContext: detectGitRepoContext,
+		memo:              &executorMemo{},
 	}
 }
 
 func (e Executor) taskArgs(ctx context.Context, repoRoot string, args []string) ([]string, error) {
+	return e.taskArgsFor(ctx, repoContext{topLevel: repoRoot}, args)
+}
+
+// taskArgsFor builds the Taskwarrior arguments; repo.topLevel is empty when
+// a proj: override makes the git checkout irrelevant for the project name.
+func (e Executor) taskArgsFor(ctx context.Context, repo repoContext, args []string) ([]string, error) {
 	projectName, ok := taskProjectFromContext(ctx)
 	if !ok {
 		cwd, err := e.workingDir()
 		if err != nil {
 			return nil, err
 		}
-		projectName, err = projectNameFromRoots(e.projectRoot(ctx, repoRoot), repoRoot, cwd)
+		repoRoot := repo.topLevel
+		nameRoot := mainWorktreeRootFromCommonDir(repoRoot, repo.commonDir)
+		if repo.commonDir == "" {
+			nameRoot = e.projectRoot(ctx, repoRoot)
+		}
+		projectName, err = projectNameFromRoots(nameRoot, repoRoot, cwd)
 		if err != nil {
 			return nil, err
 		}
@@ -89,33 +109,44 @@ func addTaskArgs(projectName string, scope taskScopeMode, args []string) []strin
 // Run delegates CLI arguments to Taskwarrior, enforcing agent defaults and error handling.
 func (e Executor) Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	executor := normalizeExecutor(e)
-	taskPath, err := executor.findBinary()
+	taskPath, err := executor.memo.taskBinary(executor.findBinary)
 	if err != nil {
 		return 1, fmt.Errorf("%s: task binary lookup failed: %w", executor.label(), err)
 	}
-	gitRoot, gitErr := executor.detectRepoRoot(ctx)
-	repoRoot := ""
+	repo, gitErr := executor.memo.repoContext(ctx, executor.detectRepoContext)
+	argsRepo := repoContext{}
 	if _, ok := taskProjectFromContext(ctx); !ok {
 		if gitErr != nil {
 			return 1, fmt.Errorf("%s: must be run inside a git repository: %w", executor.label(), gitErr)
 		}
-		repoRoot = gitRoot
+		argsRepo = repo
 	}
-	taskArgs, err := executor.taskArgs(ctx, repoRoot, args)
+	taskArgs, err := executor.taskArgsFor(ctx, argsRepo, args)
 	if err != nil {
 		return 1, fmt.Errorf("%s: %w", executor.label(), err)
 	}
 	if gitErr == nil {
-		unlockAsk, lerr := acquireAskRepoLock(ctx, gitRoot)
+		unlockAsk, lerr := acquireAskRepoLockFor(ctx, repo)
 		if lerr != nil {
 			return 1, fmt.Errorf("%s: %w", executor.label(), lerr)
 		}
 		defer func() { _ = unlockAsk() }()
 	}
 	if err := executor.runCommand(ctx, taskPath, taskArgs, stdin, stdout, stderr); err != nil {
-		return exitCodeFor(err), nil
+		return executor.runResultFor(err)
 	}
 	return 0, nil
+}
+
+// runResultFor maps a runCommand error to Run's result: Taskwarrior's own exit
+// code with a nil error, or 1 with the error when the process never ran (for
+// example the binary vanished or the context was cancelled before start).
+func (e Executor) runResultFor(err error) (int, error) {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode(), nil
+	}
+	return 1, fmt.Errorf("%s: failed to run Taskwarrior: %w", e.label(), err)
 }
 
 func (e Executor) label() string {
@@ -151,6 +182,9 @@ func normalizeExecutor(e Executor) Executor {
 	}
 	if e.detectRepoRoot == nil {
 		e.detectRepoRoot = detectRepoRoot
+	}
+	if e.detectRepoContext == nil {
+		e.detectRepoContext = repoContextFromRoot(e.detectRepoRoot)
 	}
 	if e.detectProjectRoot == nil {
 		e.detectProjectRoot = mainWorktreeRoot
@@ -253,10 +287,10 @@ func mainWorktreeRoot(ctx context.Context, gitRoot string) string {
 		return gitRoot
 	}
 	commonDir, err := resolveAskLockDirViaGit(ctx, gitRoot)
-	if err != nil || filepath.Base(commonDir) != ".git" {
+	if err != nil {
 		return gitRoot
 	}
-	return filepath.Dir(commonDir)
+	return mainWorktreeRootFromCommonDir(gitRoot, commonDir)
 }
 
 func runTaskCommand(ctx context.Context, name string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {

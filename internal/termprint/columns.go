@@ -130,6 +130,9 @@ func (cp *ColumnPrinter) write(idx int, data string) (int, error) {
 	if idx < 0 || idx >= len(cp.partial) {
 		return len(data), nil
 	}
+	// io.Writer requires n == len(p) on success; report the original length
+	// even though carriage returns are stripped before buffering.
+	n := len(data)
 	data = strings.ReplaceAll(data, "\r", "")
 	cp.partial[idx] += data
 	for strings.Contains(cp.partial[idx], "\n") {
@@ -137,7 +140,7 @@ func (cp *ColumnPrinter) write(idx int, data string) (int, error) {
 		cp.partial[idx] = rest
 		cp.emitJobLine(idx, line)
 	}
-	return len(data), nil
+	return n, nil
 }
 
 func (cp *ColumnPrinter) emitJobLine(idx int, line string) {

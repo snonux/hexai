@@ -36,11 +36,10 @@ func writeLockMetadata(f *os.File, pid int, comm string) error {
 	if err := f.Truncate(0); err != nil {
 		return err
 	}
+	// No fsync: the metadata is informational and only meaningful while the
+	// holder is alive, so durability across a crash buys nothing here.
 	_, err := fmt.Fprintf(f, "%d\n%s\n", pid, comm)
-	if err != nil {
-		return err
-	}
-	return f.Sync()
+	return err
 }
 
 // askLockRetryInterval is the backoff between successive non-blocking lock attempts.
@@ -101,6 +100,11 @@ func waitAskLockRetry(ctx context.Context, f *os.File) error {
 	}
 }
 
+// askRepoLockTimeout bounds how long a command waits for another ask process
+// holding the repo lock. Holders only keep it for one Taskwarrior invocation,
+// so a long wait means a hung process; failing beats blocking forever.
+var askRepoLockTimeout = 2 * time.Minute
+
 // acquireAskRepoLock serializes ask CLI access for a git repository. It places an
 // advisory lock under the repository's common git directory (shared across linked
 // worktrees and agent checkouts whose .git is a gitfile) and records holder PID
@@ -110,15 +114,52 @@ func acquireAskRepoLock(ctx context.Context, gitRoot string) (func() error, erro
 	if err != nil {
 		return nil, fmt.Errorf("ask lock: resolve lock dir: %w", err)
 	}
+	return acquireAskRepoLockIn(ctx, lockDir)
+}
+
+// acquireAskRepoLockFor locks repo, reusing its already detected common git
+// directory when available instead of asking git again.
+func acquireAskRepoLockFor(ctx context.Context, repo repoContext) (func() error, error) {
+	if repo.commonDir != "" {
+		return acquireAskRepoLockIn(ctx, repo.commonDir)
+	}
+	return acquireAskRepoLock(ctx, repo.topLevel)
+}
+
+// acquireAskRepoLockIn takes the repo lock file inside lockDir, waiting at
+// most askRepoLockTimeout for a concurrent holder.
+func acquireAskRepoLockIn(ctx context.Context, lockDir string) (func() error, error) {
 	lockPath := filepath.Join(lockDir, askRepoLockFile)
-
-	comm := lockProcessLabel()
-
 	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("ask lock: open %s: %w", lockPath, err)
 	}
-	return waitOrAcquireAskLockFD(ctx, f, comm)
+	waitCtx, cancel := context.WithTimeout(ctx, askRepoLockTimeout)
+	defer cancel()
+	unlock, err := waitOrAcquireAskLockFD(waitCtx, f, lockProcessLabel())
+	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return nil, fmt.Errorf("ask lock: timed out after %s waiting for %s (held by %s)",
+			askRepoLockTimeout, lockPath, describeAskLockHolder(lockPath))
+	}
+	return unlock, err
+}
+
+// describeAskLockHolder reads the holder metadata ("<pid>\n<comm>\n") for
+// error messages, best effort.
+func describeAskLockHolder(lockPath string) string {
+	data, err := os.ReadFile(lockPath)
+	if err != nil {
+		return "unknown process"
+	}
+	fields := strings.Fields(string(data))
+	switch len(fields) {
+	case 0:
+		return "unknown process"
+	case 1:
+		return "pid " + fields[0]
+	default:
+		return "pid " + fields[0] + " (" + fields[1] + ")"
+	}
 }
 
 // resolveAskLockDir returns the directory that should hold hexai-ask.lock for

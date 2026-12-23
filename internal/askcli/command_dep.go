@@ -1,7 +1,6 @@
 package askcli
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -47,9 +46,8 @@ func (d *Dispatcher) handleDepAddRm(ctx context.Context, args []string, stdout, 
 	} else {
 		modArg = "depends:-" + dependency.UUID
 	}
-	var outBuf bytes.Buffer
 	// uuid:<uuid> scopes the modify to exactly one task; modArg sets the dependency.
-	code, err = d.runner.Run(ctx, []string{"uuid:" + resolved.UUID, "modify", modArg}, nil, &outBuf, io.Discard)
+	code, err = d.runWriteStep(ctx, []string{"uuid:" + resolved.UUID, "modify", modArg}, nil, stderr, false)
 	if code != 0 {
 		return code, err
 	}

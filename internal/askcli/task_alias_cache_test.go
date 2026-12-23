@@ -388,7 +388,7 @@ func TestEnsureTaskAliases_SanitizesDuplicateAlias(t *testing.T) {
 
 // TestEnsureTaskAliases_PersistsSanitizedStateWithNoOtherChange isolates the
 // `changed := cache.prune(now) || cache.repaired` wiring. It seeds a cache whose
-// only good entry already has LastAccessedAt == now (so ensureAlias reports no
+// only good entry already has LastAccessedAt == now (so ensureAliases reports no
 // update) and whose prune changes nothing, leaving cache.repaired as the SOLE
 // reason a save happens. If the `|| cache.repaired` term were removed, no save
 // would run and the bad entry would remain on disk — this test catches that.
@@ -404,7 +404,7 @@ func TestEnsureTaskAliases_PersistsSanitizedStateWithNoOtherChange(t *testing.T)
 
 	// NextID=37 is valid (good alias "00" decodes to id 36), so sanitize must NOT
 	// repair NextID here; the only repair is dropping the invalid-alias entry,
-	// which sets repaired=true. good.LastAccessedAt == now so ensureAlias reports
+	// which sets repaired=true. good.LastAccessedAt == now so ensureAliases reports
 	// no access update, and prune keeps the fresh entry — no other change.
 	seed := taskAliasCache{
 		NextID: 37,

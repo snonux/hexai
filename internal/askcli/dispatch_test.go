@@ -234,6 +234,9 @@ func TestDispatcher_RejectsImplicitAddForInfoVerbs(t *testing.T) {
 			if !strings.Contains(stdout.String(), "Description: Start the engine") {
 				t.Fatalf("ask %s gd1 stdout = %q, want the task info", verb, stdout.String())
 			}
+			if len(calls) != 1 {
+				t.Fatalf("ask %s gd1 runner calls = %v, want a single export", verb, calls)
+			}
 			if !strings.Contains(stderr.String(), "ask info gd1") {
 				t.Fatalf("ask %s gd1 stderr = %q, want a note naming ask info gd1", verb, stderr.String())
 			}
@@ -632,7 +635,7 @@ func TestDispatcher_AllSubcommandsReachExecutor(t *testing.T) {
 		{
 			name:      "urgency",
 			args:      []string{"urgency"},
-			wantCalls: [][]string{{"export"}},
+			wantCalls: [][]string{{"status:pending", "export"}},
 		},
 		{
 			name:      "complete-uuids",

@@ -178,3 +178,16 @@ func equalStrings(got, want []string) bool {
 	}
 	return true
 }
+
+func TestColumnWriterReturnsOriginalLengthWithCR(t *testing.T) {
+	cp := NewColumnPrinter(&bytes.Buffer{}, []string{"openai"}, []string{"gpt-5"})
+	w := cp.Writer(0)
+	p := []byte("line one\r\nline two\r\n")
+	n, err := w.Write(p)
+	if err != nil {
+		t.Fatalf("Write error: %v", err)
+	}
+	if n != len(p) {
+		t.Fatalf("Write n = %d, want %d", n, len(p))
+	}
+}

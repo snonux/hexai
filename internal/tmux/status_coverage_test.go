@@ -1,9 +1,11 @@
 package tmux
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // --- Enabled ---
@@ -412,5 +414,47 @@ func TestFormatGlobalStatusColored_MaxLenFitsBoth(t *testing.T) {
 	s := FormatGlobalStatusColored(10, 3.3, 1000, 2000, "openai", "gpt-4.1", 1.1, 4, time.Hour)
 	if !strings.Contains(s, "|") || !strings.Contains(s, "openai:gpt-4.1") {
 		t.Fatalf("expected full output with large maxlen: %q", s)
+	}
+}
+
+func TestHumanWindow_SubMinute(t *testing.T) {
+	if got := humanWindow(30 * time.Second); got != "30s" {
+		t.Fatalf("humanWindow(30s) = %q, want 30s", got)
+	}
+}
+
+func TestVisibleStatusWidth_IgnoresTokensAndStyles(t *testing.T) {
+	s := baseFGToken + "ab" + arrowUpToken + "↑" + "#[fg=colour11]" + "世"
+	if got := visibleStatusWidth(s); got != 5 {
+		t.Fatalf("visibleStatusWidth = %d, want 5", got)
+	}
+}
+
+func TestTruncateStatus_KeepsTokensAndRunesWhole(t *testing.T) {
+	s := baseFGToken + "Σ@1h " + arrowUpToken + "↑" + baseFGToken + "12k"
+	got := truncateStatus(s, 6)
+	if !strings.HasSuffix(got, "…") {
+		t.Fatalf("expected ellipsis, got %q", got)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatalf("truncated status is not valid UTF-8: %q", got)
+	}
+	if w := visibleStatusWidth(got); w != 6 {
+		t.Fatalf("visible width = %d, want 6 (%q)", w, got)
+	}
+	stripped := strings.NewReplacer(baseFGToken, "", arrowUpToken, "", arrowDownToken, "").Replace(got)
+	if strings.Contains(stripped, "\x1E") {
+		t.Fatalf("token was cut: %q", got)
+	}
+}
+
+func TestFormatGlobalStatusColored_MaxLenUsesVisibleWidth(t *testing.T) {
+	t.Setenv("HEXAI_TMUX_STATUS_NARROW", "")
+	t.Setenv("HEXAI_TMUX_STATUS_MAXLEN", "")
+	full := FormatGlobalStatusColored(10, 3.3, 1000, 2000, "openai", "gpt-4.1", 1.1, 4, time.Hour)
+	t.Setenv("HEXAI_TMUX_STATUS_MAXLEN", strconv.Itoa(visibleStatusWidth(full)))
+	got := FormatGlobalStatusColored(10, 3.3, 1000, 2000, "openai", "gpt-4.1", 1.1, 4, time.Hour)
+	if got != full {
+		t.Fatalf("status with exact visible maxlen was shortened: %q vs %q", got, full)
 	}
 }

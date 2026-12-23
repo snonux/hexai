@@ -390,3 +390,17 @@ func TestSnapshot_ScopeRPM_ZeroWindow(t *testing.T) {
 		t.Fatalf("expected positive rpm even with zero window, got %v", rpm)
 	}
 }
+
+func TestPruneOldEvents_UnsortedEvents(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	sf := File{Events: []Event{
+		{TS: now.Add(-10 * time.Minute), Model: "recent1"},
+		{TS: now.Add(-2 * time.Hour), Model: "old1"},
+		{TS: now.Add(-5 * time.Minute), Model: "recent2"},
+		{TS: now.Add(-3 * time.Hour), Model: "old2"},
+	}}
+	pruneOldEvents(&sf, now.Add(-time.Hour))
+	if len(sf.Events) != 2 || sf.Events[0].Model != "recent1" || sf.Events[1].Model != "recent2" {
+		t.Fatalf("unexpected events after prune: %+v", sf.Events)
+	}
+}
