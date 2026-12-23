@@ -87,7 +87,7 @@ func newOllamaWithTimeout(baseURL, model, apiKey string, defaultTemp *float64, t
 		timeoutSec = policy.DefaultRequestTimeoutSeconds
 	}
 	return ollamaClient{
-		httpClient:         &http.Client{Timeout: time.Duration(timeoutSec) * time.Second},
+		httpClient:         newHTTPClient(timeoutSec),
 		baseURL:            strings.TrimRight(baseURL, "/"),
 		defaultModel:       model,
 		apiKey:             strings.TrimSpace(apiKey),
@@ -164,7 +164,7 @@ func parseOllamaStream(dec *json.Decoder, start time.Time, onDelta func(string))
 			logging.Logf("llm/ollama ", "%sstream event error: %s%s", logging.AnsiRed, ev.Error, logging.AnsiBase)
 			return fmt.Errorf("ollama stream error: %s", ev.Error)
 		}
-		if s := ev.Message.Content; strings.TrimSpace(s) != "" {
+		if s := ev.Message.Content; s != "" {
 			onDelta(s)
 		}
 		if ev.Done {

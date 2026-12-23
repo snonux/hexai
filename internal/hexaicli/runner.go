@@ -190,5 +190,8 @@ func normalizeRunner(r *Runner) Runner {
 }
 
 func loadConfigFromContext(ctx context.Context, logger *log.Logger) appconfig.App {
+	if cfg, ok := loadedConfigFromContext(ctx); ok {
+		return cfg
+	}
 	return appconfig.LoadWithOptions(ctx, logger, appconfig.LoadOptions{ConfigPath: configPathFromContext(ctx)})
 }

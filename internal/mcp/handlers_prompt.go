@@ -4,10 +4,10 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"git.buetow.org/hexai/internal/promptstore"
+	"git.buetow.org/hexai/internal/textutil"
 )
 
 // handlePromptsList processes the prompts/list request.
@@ -123,12 +123,7 @@ func (s *Server) renderPrompt(prompt *promptstore.Prompt, args map[string]string
 	// Render each message by substituting {{arg}} placeholders with values
 	var rendered []PromptMessage
 	for _, msg := range prompt.Messages {
-		text := msg.Content.Text
-
-		for key, val := range args {
-			placeholder := "{{" + key + "}}"
-			text = strings.ReplaceAll(text, placeholder, val)
-		}
+		text := textutil.RenderTemplate(msg.Content.Text, args)
 
 		rendered = append(rendered, PromptMessage{
 			Role: msg.Role,

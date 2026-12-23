@@ -87,3 +87,15 @@ func TestNoANSIInHelpers(t *testing.T) {
 		t.Fatalf("unexpected ansi in StripCodeFences")
 	}
 }
+
+func TestRenderTemplateSinglePass(t *testing.T) {
+	vars := map[string]string{"a": "{{b}}", "b": "B"}
+	for i := 0; i < 20; i++ { // map order must not matter
+		if got := RenderTemplate("{{a}}-{{b}}", vars); got != "{{b}}-B" {
+			t.Fatalf("got %q", got)
+		}
+	}
+	if got := RenderTemplate("no placeholders", vars); got != "no placeholders" {
+		t.Fatalf("got %q", got)
+	}
+}

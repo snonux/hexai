@@ -132,7 +132,7 @@ func newOpenAIWithTimeout(baseURL, model, apiKey string, defaultTemp *float64, t
 		timeoutSec = policy.DefaultRequestTimeoutSeconds
 	}
 	return openAIClient{
-		httpClient:         &http.Client{Timeout: time.Duration(timeoutSec) * time.Second},
+		httpClient:         newHTTPClient(timeoutSec),
 		apiKey:             apiKey,
 		baseURL:            baseURL,
 		defaultModel:       model,
@@ -321,17 +321,16 @@ func decodeOpenAIChat(resp *http.Response, start time.Time, logPrefix string) (o
 }
 
 func parseOpenAIStream(resp *http.Response, start time.Time, onDelta func(string), logPrefix, provider string) error {
-	// Parse SSE: lines starting with "data: " containing JSON or [DONE]
+	// Parse SSE: "data:" lines containing JSON or [DONE]
 	scanner := bufio.NewScanner(resp.Body)
 	const maxBuf = 1024 * 1024
 	buf := make([]byte, 0, 64*1024)
 	scanner.Buffer(buf, maxBuf)
 	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data: ") {
+		payload, ok := sseData(scanner.Text())
+		if !ok {
 			continue
 		}
-		payload := strings.TrimPrefix(line, "data: ")
 		if strings.TrimSpace(payload) == "[DONE]" {
 			break
 		}

@@ -61,16 +61,14 @@ type anthropicChatResponse struct {
 	} `json:"error,omitempty"`
 }
 
-type anthropicStreamDelta struct {
+// anthropicStreamEvent is one decoded SSE event. Text deltas and error
+// events share this shape so each payload is decoded exactly once.
+type anthropicStreamEvent struct {
 	Type  string `json:"type"`
 	Delta struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	} `json:"delta"`
-}
-
-type anthropicStreamError struct {
-	Type  string `json:"type"`
 	Error struct {
 		Type    string `json:"type"`
 		Message string `json:"message"`
@@ -118,7 +116,7 @@ func newAnthropicWithTimeout(baseURL, model, apiKey string, defaultTemp *float64
 		timeoutSec = policy.DefaultRequestTimeoutSeconds
 	}
 	return anthropicClient{
-		httpClient:         &http.Client{Timeout: time.Duration(timeoutSec) * time.Second},
+		httpClient:         newHTTPClient(timeoutSec),
 		apiKey:             apiKey,
 		baseURL:            baseURL,
 		defaultModel:       model,
@@ -307,35 +305,31 @@ func decodeAnthropicChat(resp *http.Response, start time.Time) (anthropicChatRes
 }
 
 func parseAnthropicStream(resp *http.Response, start time.Time, onDelta func(string)) error {
-	// Parse server-sent events: lines starting with "data: " containing JSON
+	// Parse server-sent events: "data:" lines containing JSON events
 	scanner := bufio.NewScanner(resp.Body)
 	const maxBuf = 1024 * 1024
 	buf := make([]byte, 0, 64*1024)
 	scanner.Buffer(buf, maxBuf)
 	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data: ") {
+		payload, ok := sseData(scanner.Text())
+		if !ok {
 			continue
 		}
-		payload := strings.TrimPrefix(line, "data: ")
-		// Check for stream end event
-		if strings.Contains(payload, "\"type\":\"message_stop\"") {
-			break
-		}
-		// Try to parse as delta event
-		var delta anthropicStreamDelta
-		if err := json.Unmarshal([]byte(payload), &delta); err != nil {
+		var ev anthropicStreamEvent
+		if err := json.Unmarshal([]byte(payload), &ev); err != nil {
 			continue
 		}
-		if delta.Type == "content_block_delta" && delta.Delta.Type == "text_delta" && delta.Delta.Text != "" {
-			onDelta(delta.Delta.Text)
-		}
-		// Check for errors in stream
-		var errEvent anthropicStreamError
-		if err := json.Unmarshal([]byte(payload), &errEvent); err == nil {
-			if errEvent.Type == "error" && errEvent.Error.Message != "" {
-				logging.Logf("llm/anthropic ", "%sstream error: %s%s", logging.AnsiRed, errEvent.Error.Message, logging.AnsiBase)
-				return fmt.Errorf("anthropic stream error: %s", errEvent.Error.Message)
+		switch ev.Type {
+		case "message_stop":
+			return nil
+		case "content_block_delta":
+			if ev.Delta.Type == "text_delta" && ev.Delta.Text != "" {
+				onDelta(ev.Delta.Text)
+			}
+		case "error":
+			if ev.Error.Message != "" {
+				logging.Logf("llm/anthropic ", "%sstream error: %s%s", logging.AnsiRed, ev.Error.Message, logging.AnsiBase)
+				return fmt.Errorf("anthropic stream error: %s", ev.Error.Message)
 			}
 		}
 	}

@@ -11,6 +11,7 @@ import (
 
 	"git.buetow.org/hexai/internal/llm"
 	"git.buetow.org/hexai/internal/stats"
+	"git.buetow.org/hexai/internal/textutil"
 )
 
 const cliResponseCacheTTL = 24 * time.Hour
@@ -45,6 +46,7 @@ func responseCacheFromContext(ctx context.Context) responseCache {
 
 type cliResponseCacheKey struct {
 	Provider    string        `json:"provider"`
+	BaseURL     string        `json:"base_url,omitempty"`
 	Model       string        `json:"model"`
 	Messages    []llm.Message `json:"messages"`
 	MaxTokens   int           `json:"max_tokens,omitempty"`
@@ -111,7 +113,7 @@ func (c responseCache) store(key cliResponseCacheKey, output string) {
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(path, data, 0o600)
+	_ = textutil.WriteFileAtomic(path, data, 0o600)
 }
 
 func cliResponseCachePath(key cliResponseCacheKey) (string, bool) {

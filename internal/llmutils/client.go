@@ -194,3 +194,19 @@ func NewClientFromApp(cfg appconfig.App) (llm.Client, error) {
 	}
 	return llm.NewFromConfig(llmCfg, oaKey, orKey, anKey, olKey)
 }
+
+// ProviderBaseURL returns the configured base URL for a canonical provider
+// type (openai, openrouter, ollama, anthropic) in cfg, or "" when unset.
+func ProviderBaseURL(cfg appconfig.App, provider string) string {
+	switch CanonicalProvider(provider) {
+	case "ollama":
+		return strings.TrimSpace(cfg.OllamaBaseURL)
+	case "openrouter":
+		return strings.TrimSpace(cfg.OpenRouterBaseURL)
+	case "anthropic":
+		return strings.TrimSpace(cfg.AnthropicBaseURL)
+	case "openai":
+		return strings.TrimSpace(cfg.OpenAIBaseURL)
+	}
+	return ""
+}

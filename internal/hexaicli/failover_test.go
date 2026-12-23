@@ -26,6 +26,7 @@ func (c *cliFailoverClient) Name() string         { return c.name }
 func (c *cliFailoverClient) DefaultModel() string { return c.name + "-model" }
 
 func TestCLIRunFallsBackAndLabelsSuccessfulTarget(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	cfg := appconfig.App{CoreConfig: appconfig.CoreConfig{Provider: "openai"}, ProviderConfig: appconfig.ProviderConfig{
 		CLIConfigs: []appconfig.SurfaceConfig{{Provider: "openai", Model: "primary", FallbackProvider: "ollama", FallbackModel: "local"}},
 	}}
@@ -49,12 +50,13 @@ func TestCLIRunFallsBackAndLabelsSuccessfulTarget(t *testing.T) {
 	if !strings.Contains(meta.String(), "provider=ollama model=local") {
 		t.Fatalf("successful target missing from summary: %q", meta.String())
 	}
-	if _, _, ok := lookupCLIResponseCache(context.Background(), newCLIResponseCacheKey("ollama", "local", jobs[0].req, []llm.Message{{Role: "user", Content: "unique fallback"}})); !ok {
+	if _, _, ok := lookupCLIResponseCache(context.Background(), cliTargetPlans(jobs[0])[1].cacheKey([]llm.Message{{Role: "user", Content: "unique fallback"}})); !ok {
 		t.Fatal("successful fallback response was not cached under its target")
 	}
 }
 
 func TestCLINonEligibleErrorDoesNotFallBack(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	calls := 0
 	cfg := appconfig.App{CoreConfig: appconfig.CoreConfig{Provider: "openai"}, ProviderConfig: appconfig.ProviderConfig{
 		CLIConfigs: []appconfig.SurfaceConfig{{Provider: "openai", FallbackProvider: "ollama"}},
@@ -77,6 +79,7 @@ func TestCLINonEligibleErrorDoesNotFallBack(t *testing.T) {
 }
 
 func TestCLIPreparedPrimarySurvivesUnavailableFallback(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	cfg := appconfig.App{CoreConfig: appconfig.CoreConfig{Provider: "openai"}, ProviderConfig: appconfig.ProviderConfig{
 		CLIConfigs: []appconfig.SurfaceConfig{{Provider: "openai", FallbackProvider: "ollama"}},
 	}}
@@ -99,12 +102,13 @@ func TestCLIPreparedPrimarySurvivesUnavailableFallback(t *testing.T) {
 }
 
 func TestCLIFallbackCacheHitSkipsTargetConstruction(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	cfg := appconfig.App{CoreConfig: appconfig.CoreConfig{Provider: "openai"}, ProviderConfig: appconfig.ProviderConfig{
 		CLIConfigs: []appconfig.SurfaceConfig{{Provider: "openai", Model: "cloud", FallbackProvider: "ollama", FallbackModel: "local"}},
 	}}
 	jobs, _ := buildCLIJobs(cfg)
 	msgs := []llm.Message{{Role: "user", Content: "cached fallback"}}
-	storeCLIResponseCache(context.Background(), newCLIResponseCacheKey("ollama", "local", jobs[0].req, msgs), "cached answer")
+	storeCLIResponseCache(context.Background(), cliTargetPlans(jobs[0])[1].cacheKey(msgs), "cached answer")
 	var calls int
 	factory := func(appconfig.App) (llm.Client, error) {
 		calls++
@@ -120,6 +124,7 @@ func TestCLIFallbackCacheHitSkipsTargetConstruction(t *testing.T) {
 }
 
 func TestCLIFallbackCacheUsesResponderOptions(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	primaryTemperature, fallbackTemperature := 0.2, 0.7
 	cfg := appconfig.App{CoreConfig: appconfig.CoreConfig{Provider: "cloud"}, ProviderConfig: appconfig.ProviderConfig{
 		ProviderProfiles: map[string]appconfig.ProviderProfile{
@@ -140,8 +145,11 @@ func TestCLIFallbackCacheUsesResponderOptions(t *testing.T) {
 	if err := runCLIJobs(context.Background(), jobs, msgs, "cache option identity", &out, &bytes.Buffer{}, factory, nil); err != nil {
 		t.Fatal(err)
 	}
-	fallbackReq := buildCLIRequest(appconfig.SurfaceConfig{Provider: "local", Model: "same"}, "local", llmutils.ConfigForProvider(jobs[0].cfg, "local", "same"))
-	if _, _, ok := lookupCLIResponseCache(context.Background(), newCLIResponseCacheKey("ollama", "same", fallbackReq, msgs)); !ok {
+	fallbackCfg := llmutils.ConfigForProvider(jobs[0].cfg, "local", "same")
+	fallbackReq := buildCLIRequest(appconfig.SurfaceConfig{Provider: "local", Model: "same"}, "local", fallbackCfg)
+	key := newCLIResponseCacheKey("ollama", "same", fallbackReq, msgs)
+	key.BaseURL = llmutils.ProviderBaseURL(fallbackCfg, "ollama")
+	if _, _, ok := lookupCLIResponseCache(context.Background(), key); !ok {
 		t.Fatal("fallback cache entry did not preserve responder options")
 	}
 }
@@ -159,6 +167,7 @@ func TestCLIMultiHeaderPrecedesColumnOutput(t *testing.T) {
 }
 
 func TestCLISinglePrimaryStreamsBeforeCompletion(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	client := &blockingCLIStreamer{started: make(chan struct{}), release: make(chan struct{})}
 	job := cliJob{index: 0, provider: "stream", cfg: appconfig.App{CoreConfig: appconfig.CoreConfig{Provider: "stream"}}, req: requestArgs{model: "model"}, entry: appconfig.SurfaceConfig{Provider: "stream", Model: "model"}}
 	factory := func(appconfig.App) (llm.Client, error) { return client, nil }
@@ -179,12 +188,12 @@ func TestCLISinglePrimaryStreamsBeforeCompletion(t *testing.T) {
 func TestCLIStreamingDoesNotMixFailedPrimary(t *testing.T) {
 	primary := &cliStreamFailoverClient{cliFailoverClient: cliFailoverClient{name: "openai", err: errors.New("connection refused")}, chunks: []string{"partial"}}
 	fallback := &cliFailoverClient{name: "ollama", text: "complete"}
-	target, err := runCLIWithFailover(context.Background(), []llm.Target{{Name: "openai", Model: "p", Client: primary}, {Name: "ollama", Model: "f", Client: fallback}}, nil, new(strings.Builder))
+	target, err := runCLIWithFailover(context.Background(), []llm.Target{{Name: "openai", Model: "p", Client: primary}, {Name: "ollama", Model: "f", Client: fallback}}, nil, nil, new(strings.Builder))
 	if target.Name != "openai" || err == nil {
 		t.Fatalf("expected partial primary failure, target=%+v err=%v", target, err)
 	}
 	var out strings.Builder
-	target, err = runCLIWithFailover(context.Background(), []llm.Target{{Name: "openai", Model: "p", Client: &cliFailoverClient{name: "openai", err: &llm.HTTPError{Provider: "openai", Status: 503}}}, {Name: "ollama", Model: "f", Client: fallback}}, nil, &out)
+	target, err = runCLIWithFailover(context.Background(), []llm.Target{{Name: "openai", Model: "p", Client: &cliFailoverClient{name: "openai", err: &llm.HTTPError{Provider: "openai", Status: 503}}}, {Name: "ollama", Model: "f", Client: fallback}}, nil, nil, &out)
 	if err != nil || target.Name != "ollama" || out.String() != "complete" {
 		t.Fatalf("expected clean fallback stream, target=%+v out=%q err=%v", target, out.String(), err)
 	}

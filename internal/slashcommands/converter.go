@@ -94,10 +94,13 @@ func formatMessages(messages []promptstore.PromptMessage) string {
 
 // sanitizeFilename ensures prompt name is valid for filename.
 // Replaces non-alphanumeric characters with hyphens.
+// nonFilenameChars matches runs of characters that are not alphanumeric or
+// underscore. Compiled once at package init instead of on every call.
+var nonFilenameChars = regexp.MustCompile(`[^a-zA-Z0-9_]+`)
+
 func sanitizeFilename(name string) string {
 	// Replace any character that's not alphanumeric or underscore with hyphen
-	re := regexp.MustCompile(`[^a-zA-Z0-9_]+`)
-	sanitized := re.ReplaceAllString(name, "-")
+	sanitized := nonFilenameChars.ReplaceAllString(name, "-")
 
 	// Remove leading/trailing hyphens
 	sanitized = strings.Trim(sanitized, "-")

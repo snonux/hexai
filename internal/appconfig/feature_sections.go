@@ -39,4 +39,8 @@ type MCPConfig struct {
 	MCPPromptsDir       string `json:"-"` // Directory for prompt storage
 	MCPSlashCommandSync bool   `json:"-"` // Enable slash command sync
 	MCPSlashCommandDir  string `json:"-"` // Directory for slash command files
+
+	// mcpSlashCommandSyncSet marks a config layer that sets
+	// MCPSlashCommandSync explicitly, so a later layer can turn it off.
+	mcpSlashCommandSyncSet bool
 }

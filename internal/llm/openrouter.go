@@ -63,7 +63,7 @@ func newOpenRouterWithTimeout(baseURL, model, apiKey string, defaultTemp *float6
 		timeoutSec = policy.DefaultRequestTimeoutSeconds
 	}
 	return openRouterClient{
-		httpClient:         &http.Client{Timeout: time.Duration(timeoutSec) * time.Second},
+		httpClient:         newHTTPClient(timeoutSec),
 		apiKey:             apiKey,
 		baseURL:            baseURL,
 		defaultModel:       model,

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"sync/atomic"
+	"unicode/utf8"
 )
 
 // ANSI color utilities shared across Hexai.
@@ -54,6 +55,10 @@ func PreviewForLog(s string) string {
 	if limit > 0 {
 		if len(s) <= limit {
 			return s
+		}
+		// Back off to a rune boundary so the preview stays valid UTF-8.
+		for limit > 0 && !utf8.RuneStart(s[limit]) {
+			limit--
 		}
 		return s[:limit] + "…"
 	}

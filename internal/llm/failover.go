@@ -8,6 +8,10 @@ import (
 
 // Target identifies one configured provider profile and its client.
 type Target struct {
+	// ID is an optional caller-defined identifier returned unchanged with
+	// the target that answered, so callers can map results back to their
+	// own configuration without comparing clients.
+	ID      string
 	Name    string
 	Model   string
 	Client  Client
@@ -44,47 +48,90 @@ func Chat(ctx context.Context, targets []Target, messages []Message, opts ...Req
 	return Result{}, combineFailures(failures)
 }
 
-// Stream tries targets in order. A target that emits any non-empty chunk owns
-// the request; a later error is returned without appending another response.
+// Stream tries targets in order. A target that emits any non-whitespace chunk
+// owns the request: from that point deltas are forwarded to onDelta as they
+// arrive, and a later error is returned without trying another target. Only
+// leading whitespace is held back, so a target that fails before producing
+// real output can still fail over without leaving stray text behind.
 func Stream(ctx context.Context, targets []Target, messages []Message, onDelta func(string), opts ...RequestOption) (Target, error) {
+	return StreamNotify(ctx, targets, messages, nil, onDelta, opts...)
+}
+
+// StreamNotify is Stream with an onStart callback that is invoked once with
+// the owning target right before its first output is forwarded. Callers use
+// it to label streamed output with the target that actually answered.
+func StreamNotify(ctx context.Context, targets []Target, messages []Message, onStart func(Target), onDelta func(string), opts ...RequestOption) (Target, error) {
 	var failures []string
 	for _, target := range targets {
 		if target.Client == nil {
 			continue
 		}
-		emitted := false
-		var targetOutput strings.Builder
-		wrapped := func(delta string) {
-			if strings.TrimSpace(delta) != "" {
-				emitted = true
-			}
-			targetOutput.WriteString(delta)
+		fw := &streamForwarder{onDelta: onDelta}
+		if onStart != nil {
+			fw.onStart = func() { onStart(target) }
 		}
-		targetOpts := opts
-		if target.Options != nil {
-			targetOpts = target.Options
-		}
-		var err error
-		if streamer, ok := target.Client.(Streamer); ok {
-			err = streamer.ChatStream(ctx, messages, wrapped, targetOpts...)
-		} else {
-			var text string
-			text, err = target.Client.Chat(ctx, messages, targetOpts...)
-			if err == nil {
-				wrapped(text)
-			}
-		}
+		err := streamTarget(ctx, target, messages, fw.write, opts)
 		if err == nil {
-			onDelta(targetOutput.String())
+			fw.flush()
 			return target, nil
 		}
-		if emitted || !ShouldFailover(err) || isContextCancel(err) {
-			onDelta(targetOutput.String())
+		if fw.emitted || !ShouldFailover(err) || isContextCancel(err) {
+			fw.flush()
 			return target, err
 		}
 		failures = append(failures, targetFailure(target, err))
 	}
 	return Target{}, combineFailures(failures)
+}
+
+// streamTarget runs one target, streaming natively when supported and falling
+// back to a single delta from Chat otherwise.
+func streamTarget(ctx context.Context, target Target, messages []Message, onDelta func(string), opts []RequestOption) error {
+	if target.Options != nil {
+		opts = target.Options
+	}
+	if streamer, ok := target.Client.(Streamer); ok {
+		return streamer.ChatStream(ctx, messages, onDelta, opts...)
+	}
+	text, err := target.Client.Chat(ctx, messages, opts...)
+	if err == nil {
+		onDelta(text)
+	}
+	return err
+}
+
+// streamForwarder buffers leading whitespace-only deltas and forwards
+// everything immediately once the first non-whitespace delta arrives.
+type streamForwarder struct {
+	onStart func()
+	onDelta func(string)
+	pending strings.Builder
+	emitted bool
+}
+
+func (f *streamForwarder) write(delta string) {
+	if f.emitted {
+		f.onDelta(delta)
+		return
+	}
+	f.pending.WriteString(delta)
+	if strings.TrimSpace(delta) != "" {
+		f.emitted = true
+		f.flush()
+	}
+}
+
+// flush forwards any buffered output. It is a no-op when nothing is pending.
+func (f *streamForwarder) flush() {
+	if f.pending.Len() == 0 {
+		return
+	}
+	if f.onStart != nil {
+		f.onStart()
+		f.onStart = nil
+	}
+	f.onDelta(f.pending.String())
+	f.pending.Reset()
 }
 
 // CodeCompletion tries provider-native completion implementations in order.
