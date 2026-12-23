@@ -90,13 +90,9 @@ func truncateToApproxTokens(text string, maxTokens int) string {
 	if len(text) <= maxChars {
 		return text
 	}
-	// try to cut on a line boundary near maxChars
-	cut := maxChars
-	if cut > len(text) {
-		cut = len(text)
+	// try to cut on a line boundary near maxChars, else on a rune boundary
+	if i := strings.LastIndex(text[:maxChars], "\n"); i > 0 {
+		return text[:i]
 	}
-	if i := strings.LastIndex(text[:cut], "\n"); i > 0 {
-		cut = i
-	}
-	return text[:cut]
+	return headAtRune(text, maxChars)
 }

@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"log"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestMain_Version(t *testing.T) {
@@ -34,4 +36,21 @@ func TestDefaultLogPathFallsBackToTempDirOnStateDirFailure(t *testing.T) {
 	if got != want {
 		t.Fatalf("expected temp-dir fallback %q, got %q", want, got)
 	}
+}
+
+func TestRestoreSignalsOnCancelCallsStop(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		restoreSignalsOnCancel(ctx, func() { close(stopped) })
+		close(done)
+	}()
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("stop was not called after cancellation")
+	}
+	<-done
 }

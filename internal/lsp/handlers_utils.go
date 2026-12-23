@@ -51,12 +51,25 @@ func (r requestSpec) effectiveModel(defaultModel string) string {
 }
 
 func (s *Server) buildRequestSpecs(surface surfaceKind) []requestSpec {
-	cfg := s.currentConfig()
+	return buildRequestSpecsFrom(s.currentConfig(), surface)
+}
+
+// maxTokensFrom returns cfg's completion token limit, defaulting to 500.
+func maxTokensFrom(cfg appconfig.App) int {
+	if cfg.MaxTokens <= 0 {
+		return 500
+	}
+	return cfg.MaxTokens
+}
+
+// buildRequestSpecsFrom builds the request specs of surface from the config
+// snapshot cfg.
+func buildRequestSpecsFrom(cfg appconfig.App, surface surfaceKind) []requestSpec {
 	entries := surfaceConfigsFor(cfg, surface)
 	if len(entries) == 0 {
 		entries = []appconfig.SurfaceConfig{{Provider: cfg.Provider}}
 	}
-	maxTokens := s.maxTokens()
+	maxTokens := maxTokensFrom(cfg)
 	specs := make([]requestSpec, 0, len(entries))
 	for idx, raw := range entries {
 		entry := appconfig.SurfaceConfig{
@@ -102,6 +115,12 @@ func (s *Server) buildRequestSpecs(surface surfaceKind) []requestSpec {
 }
 
 func (s *Server) targetSpecs(spec requestSpec) []requestTargetSpec {
+	return targetSpecsFrom(s.currentConfig(), spec)
+}
+
+// targetSpecsFrom returns the primary and optional fallback target of spec,
+// resolved against the config snapshot cfg.
+func targetSpecsFrom(cfg appconfig.App, spec requestSpec) []requestTargetSpec {
 	primaryModel := spec.effectiveModel("")
 	primary := requestTargetSpec{provider: spec.provider, model: primaryModel, options: spec.options}
 	targets := []requestTargetSpec{primary}
@@ -110,14 +129,14 @@ func (s *Server) targetSpecs(spec requestSpec) []requestTargetSpec {
 		if model == "" {
 			model = strings.TrimSpace(spec.fallbackModel)
 			if model == primaryModel {
-				model = strings.TrimSpace(llmutils.DefaultModelForProvider(s.currentConfig(), spec.fallbackProvider))
+				model = strings.TrimSpace(llmutils.DefaultModelForProvider(cfg, spec.fallbackProvider))
 			}
 		}
-		opts := []llm.RequestOption{llm.WithMaxTokens(s.maxTokens())}
+		opts := []llm.RequestOption{llm.WithMaxTokens(maxTokensFrom(cfg))}
 		if model != "" {
 			opts = append(opts, llm.WithModel(model))
 		}
-		if temp, ok := chooseSurfaceTemperature(s.currentConfig(), appconfig.SurfaceConfig{Provider: spec.fallbackProvider, Model: model}, spec.fallbackProvider, model); ok {
+		if temp, ok := chooseSurfaceTemperature(cfg, appconfig.SurfaceConfig{Provider: spec.fallbackProvider, Model: model}, spec.fallbackProvider, model); ok {
 			opts = append(opts, llm.WithTemperature(temp))
 		}
 		targets = append(targets, requestTargetSpec{provider: spec.fallbackProvider, model: model, options: opts})
@@ -126,9 +145,14 @@ func (s *Server) targetSpecs(spec requestSpec) []requestTargetSpec {
 }
 
 func (s *Server) targetsFor(spec requestSpec) []llm.Target {
+	return s.targetsForCfg(s.currentConfig(), spec)
+}
+
+// targetsForCfg is targetsFor with a config snapshot taken by the caller.
+func (s *Server) targetsForCfg(cfg appconfig.App, spec requestSpec) []llm.Target {
 	var targets []llm.Target
-	for _, target := range s.targetSpecs(spec) {
-		client := s.clientForTarget(target.provider, target.model)
+	for _, target := range targetSpecsFrom(cfg, spec) {
+		client := s.clientForTargetCfg(cfg, target.provider, target.model)
 		if client != nil {
 			targets = append(targets, llm.Target{Name: target.provider, Model: target.model, Client: client, Options: target.options})
 		}
@@ -142,20 +166,22 @@ func logFallback(surface surfaceKind, spec requestSpec, target llm.Target, cause
 	}
 }
 
-func (s *Server) clientForTarget(provider, model string) llm.Client {
+// clientForTargetCfg resolves the client for provider/model against cfg.
+func (s *Server) clientForTargetCfg(cfg appconfig.App, provider, model string) llm.Client {
 	// Tests and embedders may inject a base client directly without applying a
 	// complete config. Preserve that injected primary when no provider was set.
-	if strings.TrimSpace(s.currentConfig().Provider) == "" && strings.TrimSpace(provider) == llmutils.CanonicalProvider(s.currentConfig().Provider) {
+	if strings.TrimSpace(cfg.Provider) == "" && strings.TrimSpace(provider) == llmutils.CanonicalProvider(cfg.Provider) {
 		if client := s.currentLLMClient(); client != nil {
 			return client
 		}
 	}
-	return s.clientFor(requestSpec{provider: provider, entry: appconfig.SurfaceConfig{Model: model}, fallbackModel: model}, s.currentConfig(), newClientForProvider)
+	return s.clientFor(requestSpec{provider: provider, entry: appconfig.SurfaceConfig{Model: model}, fallbackModel: model}, cfg, newClientForProvider)
 }
 
 func (s *Server) hasLLMTarget(surface surfaceKind) bool {
-	for _, spec := range s.buildRequestSpecs(surface) {
-		if len(s.targetsFor(spec)) > 0 {
+	cfg := s.currentConfig()
+	for _, spec := range buildRequestSpecsFrom(cfg, surface) {
+		if len(s.targetsForCfg(cfg, spec)) > 0 {
 			return true
 		}
 	}
@@ -290,19 +316,27 @@ func renderTemplate(t string, vars map[string]string) string { return textutil.R
 // item yields typed text + completion. Post-processing strips any typed
 // prefix the model repeated, so cleaned never contains it already.
 func computeTextEditAndFilter(cleaned string, inParams bool, current string, p CompletionParams) (*TextEdit, string) {
-	cursorByte := utf16OffsetToByteOffset(current, p.Position.Character)
-	startByte := computeWordStart(current, cursorByte)
+	startByte, cursorByte := completionEditSpan(inParams, current, p)
+	typed := current[startByte:cursorByte]
+	start := Position{Line: p.Position.Line, Character: byteOffsetToUTF16(current, startByte)}
+	end := Position{Line: p.Position.Line, Character: byteOffsetToUTF16(current, cursorByte)}
+	te := &TextEdit{Range: Range{Start: start, End: end}, NewText: joinTyped(typed, cleaned)}
+	return te, strings.TrimLeft(typed, " \t")
+}
+
+// completionEditSpan returns the byte span on current replaced by a
+// completion: from the start of the typed word (or just after "(" inside a
+// parameter list) up to the cursor.
+func completionEditSpan(inParams bool, current string, p CompletionParams) (startByte, cursorByte int) {
+	cursorByte = utf16OffsetToByteOffset(current, p.Position.Character)
+	startByte = computeWordStart(current, cursorByte)
 	if inParams {
 		open, closeIdx := strings.Index(current, "("), strings.Index(current, ")")
 		if open >= 0 && open < cursorByte && (closeIdx < open || cursorByte <= closeIdx) {
 			startByte = open + 1
 		}
 	}
-	typed := current[startByte:cursorByte]
-	start := Position{Line: p.Position.Line, Character: byteOffsetToUTF16(current, startByte)}
-	end := Position{Line: p.Position.Line, Character: byteOffsetToUTF16(current, cursorByte)}
-	te := &TextEdit{Range: Range{Start: start, End: end}, NewText: joinTyped(typed, cleaned)}
-	return te, strings.TrimLeft(typed, " \t")
+	return startByte, cursorByte
 }
 
 // joinTyped prepends the typed text to the completion, separating them with a
@@ -397,40 +431,6 @@ func (s *Server) unavailableClientError(spec requestSpec) error {
 	return fmt.Errorf("llm client unavailable for provider %q; check the configured provider and required API key", provider)
 }
 
-// Inline prompt utilities
-
-func lineHasInlinePrompt(line string, openStr string, open, close byte) bool {
-	if openStr == "" {
-		openStr = string(open)
-	}
-	if _, _, _, ok := findStrictInlineTag(line, openStr, open, close); ok {
-		return true
-	}
-	return hasDoubleOpenTrigger(line, openStr, open, close)
-}
-
-func doubleOpenSequences(openStr string, open, close byte) []string {
-	seen := make(map[string]struct{}, 2)
-	var seqs []string
-	if openStr != "" && close != 0 {
-		seq := openStr + string(close)
-		if _, ok := seen[seq]; !ok {
-			seen[seq] = struct{}{}
-			seqs = append(seqs, seq)
-		}
-	}
-	if openStr != "" && open != 0 {
-		seq := string(open) + openStr
-		if len(seq) > len(openStr) {
-			if _, ok := seen[seq]; !ok {
-				seen[seq] = struct{}{}
-				seqs = append(seqs, seq)
-			}
-		}
-	}
-	return seqs
-}
-
 func leadingIndent(line string) string {
 	i := 0
 	for i < len(line) {
@@ -463,111 +463,7 @@ func applyIndent(indent, suggestion string) string {
 	return strings.Join(lines, "\n")
 }
 
-// --- Inline marker parsing and general string utilities ---
-
-// findStrictInlineTag finds >!text> (configurable), with no space after the first
-// opening marker and no space immediately before the closing marker. Returns the
-// text between markers, the start index, the end index just after closing, and ok.
-func findStrictInlineTag(line string, openStr string, open, close byte) (string, int, int, bool) {
-	openChar, doubleSeqs := prepareInlineTagParsing(openStr, open, close)
-
-	pos := 0
-	for pos < len(line) {
-		j := strings.IndexByte(line[pos:], openChar)
-		if j < 0 {
-			return "", 0, 0, false
-		}
-		j += pos
-		if !strings.HasPrefix(line[j:], openStr) {
-			pos = j + 1
-			continue
-		}
-
-		contentStart := j + len(openStr)
-		if contentStart >= len(line) {
-			return "", 0, 0, false
-		}
-
-		doubleHit := false
-		for _, seq := range doubleSeqs {
-			if strings.HasPrefix(line[j:], seq) {
-				doubleHit = true
-				contentStart += len(seq) - len(openStr)
-				if contentStart >= len(line) {
-					return "", 0, 0, false
-				}
-				break
-			}
-		}
-
-		next := line[contentStart]
-		if next == ' ' {
-			pos = contentStart + 1
-			continue
-		}
-		if !doubleHit && next == close {
-			pos = contentStart + 1
-			continue
-		}
-
-		k := strings.IndexByte(line[contentStart:], close)
-		if k < 0 {
-			return "", 0, 0, false
-		}
-		closeIdx := contentStart + k
-
-		if closeIdx > contentStart && line[closeIdx-1] == ' ' {
-			pos = closeIdx + 1
-			continue
-		}
-
-		inner := strings.TrimSpace(line[contentStart:closeIdx])
-		if inner == "" {
-			pos = closeIdx + 1
-			continue
-		}
-
-		return inner, j, closeIdx + 1, true
-	}
-	return "", 0, 0, false
-}
-
-// prepareInlineTagParsing initializes parsing state. Returns openChar and doubleSeqs.
-func prepareInlineTagParsing(openStr string, open, close byte) (byte, []string) {
-	if openStr == "" {
-		openStr = string(open)
-	}
-	if openStr == "" {
-		return 0, nil
-	}
-	openChar := open
-	if openChar == 0 {
-		openChar = openStr[0]
-	}
-	return openChar, doubleOpenSequences(openStr, openChar, close)
-}
-
-// isBareDoubleSemicolon reports whether the line contains a standalone
-// double-semicolon marker with no inline content (";;" possibly with only
-// whitespace after it). It explicitly excludes the valid form ";;text;".
-func isBareDoubleOpen(line string, openStr string, open, close byte) bool {
-	t := strings.TrimSpace(line)
-	if openStr == "" {
-		openStr = string(open)
-	}
-	if openStr == "" {
-		return false
-	}
-	for _, seq := range doubleOpenSequences(openStr, open, close) {
-		if strings.HasPrefix(t, seq) {
-			rest := strings.TrimSpace(t[len(seq):])
-			if rest == "" || rest == string(close) {
-				return true
-			}
-		}
-	}
-	return false
-}
+// --- general string utilities ---
 
 // stripDuplicateAssignmentPrefix removes a duplicated assignment prefix from the suggestion.
 func stripDuplicateAssignmentPrefix(prefixBeforeCursor, suggestion string) string {
@@ -741,172 +637,4 @@ func extractMultiLineRange(lines []string, r Range) string {
 	}
 	b.WriteString(last[:r.End.Character])
 	return b.String()
-}
-
-// collectPromptRemovalEdits returns edits to remove all inline prompt markers.
-func (s *Server) collectPromptRemovalEdits(uri string) []TextEdit {
-	d := s.getDocument(uri)
-	if d == nil || len(d.lines) == 0 {
-		return nil
-	}
-	var edits []TextEdit
-	openStr, _, openChar, closeChar := s.inlineMarkers()
-	for i, line := range d.lines {
-		edits = append(edits, promptRemovalEditsForLine(line, i, openStr, openChar, closeChar)...)
-	}
-	return edits
-}
-
-func promptRemovalEditsForLine(line string, lineNum int, openStr string, open, close byte) []TextEdit {
-	var edits []TextEdit
-	if hasDoubleOpenTrigger(line, openStr, open, close) {
-		edits = []TextEdit{{Range: Range{Start: Position{Line: lineNum, Character: 0}, End: Position{Line: lineNum, Character: len(line)}}, NewText: ""}}
-	} else {
-		edits = collectSemicolonMarkers(line, lineNum, openStr, open, close)
-	}
-	// The markers were located by byte offset; LSP wants UTF-16 offsets.
-	for i := range edits {
-		edits[i].Range.Start.Character = byteOffsetToUTF16(line, edits[i].Range.Start.Character)
-		edits[i].Range.End.Character = byteOffsetToUTF16(line, edits[i].Range.End.Character)
-	}
-	return edits
-}
-
-// hasDoubleOpenTrigger reports whether line contains a valid double-open trigger.
-func hasDoubleOpenTrigger(line string, openStr string, open, close byte) bool {
-	seqs := validDoubleOpenSequences(openStr, open, close)
-	if len(seqs) == 0 {
-		return false
-	}
-
-	pos := 0
-	for pos < len(line) {
-		foundAt, seq := findEarliestSequence(line, pos, seqs)
-		if foundAt < 0 {
-			return false
-		}
-
-		contentStart := foundAt + len(seq)
-		if contentStart >= len(line) {
-			return false
-		}
-
-		first := line[contentStart]
-		if first == ' ' || first == close || first == open {
-			pos = contentStart + 1
-			continue
-		}
-
-		if contentStart+1 >= len(line) {
-			return false
-		}
-
-		k := strings.IndexByte(line[contentStart+1:], close)
-		if k < 0 {
-			return false
-		}
-
-		closeIdx := contentStart + 1 + k
-		if closeIdx > 0 && line[closeIdx-1] == ' ' {
-			pos = closeIdx + 1
-			continue
-		}
-
-		return true
-	}
-
-	return false
-}
-
-// validDoubleOpenSequences returns non-empty double-open sequences.
-func validDoubleOpenSequences(openStr string, open, close byte) []string {
-	seqs := doubleOpenSequences(openStr, open, close)
-	var result []string
-	for _, s := range seqs {
-		if s != "" {
-			result = append(result, s)
-		}
-	}
-	return result
-}
-
-// findEarliestSequence finds the earliest sequence in line starting at pos.
-// Returns (position, sequence) or (-1, "") if none found.
-func findEarliestSequence(line string, pos int, seqs []string) (int, string) {
-	foundAt := -1
-	var foundSeq string
-
-	for _, cand := range seqs {
-		if idx := strings.Index(line[pos:], cand); idx >= 0 {
-			abs := pos + idx
-			if foundAt < 0 || abs < foundAt {
-				foundAt = abs
-				foundSeq = cand
-			}
-		}
-	}
-
-	if foundAt < 0 {
-		return -1, ""
-	}
-	return foundAt, foundSeq
-}
-
-func collectSemicolonMarkers(line string, lineNum int, openStr string, open, close byte) []TextEdit {
-	if openStr == "" {
-		openStr = string(open)
-	}
-	if openStr == "" {
-		return nil
-	}
-	var edits []TextEdit
-	start := 0
-	doubleSeqs := doubleOpenSequences(openStr, open, close)
-	for start < len(line) {
-		j := strings.Index(line[start:], openStr)
-		if j < 0 {
-			break
-		}
-		j += start
-		contentStart := j + len(openStr)
-		if contentStart >= len(line) {
-			break
-		}
-		next := line[contentStart]
-		if next == ' ' {
-			start = j + 1
-			continue
-		}
-		skipDouble := false
-		for _, seq := range doubleSeqs {
-			if strings.HasPrefix(line[j:], seq) {
-				skipDouble = true
-				break
-			}
-		}
-		if skipDouble {
-			start = j + 1
-			continue
-		}
-		k := strings.IndexByte(line[contentStart:], close)
-		if k < 0 {
-			break
-		}
-		closeIdx := contentStart + k
-		if closeIdx-1 < contentStart || line[closeIdx-1] == ' ' {
-			start = closeIdx + 1
-			continue
-		}
-		if closeIdx == contentStart {
-			start = closeIdx + 1
-			continue
-		}
-		endChar := closeIdx + 1
-		if endChar < len(line) && line[endChar] == ' ' {
-			endChar++
-		}
-		edits = append(edits, TextEdit{Range: Range{Start: Position{Line: lineNum, Character: j}, End: Position{Line: lineNum, Character: endChar}}, NewText: ""})
-		start = endChar
-	}
-	return edits
 }

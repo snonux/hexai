@@ -32,7 +32,9 @@ type Server struct {
 	statusSink   StatusSink
 	exited       atomic.Bool
 	inflight     sync.WaitGroup // tracks background goroutines (inline prompt, chat, etc.)
-	// mu protects docs, cfg, logContext, configLoadOpts, and nextID.
+	// mu protects docs, cfg, logContext, configStore, configLoadOpts,
+	// ignoreChecker, statusSink and nextID; ApplyOptions may replace them
+	// at runtime, so read them through the getters below.
 	// It is never held while completionState.stateMu (owned by the completion
 	// service) is held, and vice versa, so there is no lock ordering concern
 	// between them.
@@ -199,11 +201,7 @@ func (s *Server) currentConfig() appconfig.App {
 }
 
 func (s *Server) maxTokens() int {
-	cfg := s.currentConfig()
-	if cfg.MaxTokens <= 0 {
-		return 500
-	}
-	return cfg.MaxTokens
+	return maxTokensFrom(s.currentConfig())
 }
 
 func (s *Server) contextMode() string {
@@ -371,19 +369,47 @@ func (s *Server) watchParentContext(ctx context.Context) func() {
 }
 
 func (s *Server) emitLLMStartStatus(provider, model string) {
-	if s.statusSink != nil {
-		if err := s.statusSink.SetLLMStart(provider, model); err != nil {
+	if sink := s.currentStatusSink(); sink != nil {
+		if err := sink.SetLLMStart(provider, model); err != nil {
 			logging.Logf("lsp ", "status sink SetLLMStart error: %v", err)
 		}
 	}
 }
 
 func (s *Server) emitGlobalStatus(gs GlobalStatus) {
-	if s.statusSink != nil {
-		if err := s.statusSink.SetGlobal(gs); err != nil {
+	if sink := s.currentStatusSink(); sink != nil {
+		if err := sink.SetGlobal(gs); err != nil {
 			logging.Logf("lsp ", "status sink SetGlobal error: %v", err)
 		}
 	}
+}
+
+// currentStatusSink returns the status sink under s.mu.
+func (s *Server) currentStatusSink() StatusSink {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.statusSink
+}
+
+// logContextEnabled reports, under s.mu, whether completion context is logged.
+func (s *Server) logContextEnabled() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.logContext
+}
+
+// currentIgnoreChecker returns the gitignore checker (or nil) under s.mu.
+func (s *Server) currentIgnoreChecker() *ignore.Checker {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.ignoreChecker
+}
+
+// currentConfigStore returns the config store and load options under s.mu.
+func (s *Server) currentConfigStore() (*runtimeconfig.Store, appconfig.LoadOptions) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.configStore, s.configLoadOpts
 }
 
 // Run starts the server's main loop, reading and dispatching LSP messages until EOF or exit.
@@ -391,8 +417,9 @@ func (s *Server) emitGlobalStatus(gs GlobalStatus) {
 //
 // The supplied ctx ties the serve loop to the process lifecycle: when the
 // caller's context is cancelled (e.g. SIGINT/SIGTERM at main), we cancel the
-// internal server context so in-flight LLM/network requests are aborted and the
-// blocking stdin read is unblocked, letting Run return promptly.
+// internal server context so in-flight LLM/network requests are aborted, and
+// Run returns right away. Messages are read on a separate goroutine, so a
+// blocking stdin read (the client keeps stdin open) cannot delay shutdown.
 func (s *Server) Run(ctx context.Context) error {
 	stopWatch := s.watchParentContext(ctx)
 	defer stopWatch()
@@ -400,38 +427,83 @@ func (s *Server) Run(ctx context.Context) error {
 		s.cancelRequests()
 		s.inflight.Wait()
 	}()
+	var cancelled <-chan struct{}
+	if ctx != nil {
+		cancelled = ctx.Done()
+	}
+	done := make(chan struct{})
+	defer close(done)
+	msgs := s.readMessages(done)
 	for {
-		body, err := s.readMessage()
-		if errors.Is(err, io.EOF) {
+		var res readResult
+		select {
+		case <-cancelled:
+			return nil
+		case res = <-msgs:
+		}
+		if errors.Is(res.err, io.EOF) {
 			return nil
 		}
-		if err != nil {
-			return err
+		if res.err != nil {
+			return res.err
 		}
-		var req Request
-		if err := json.Unmarshal(body, &req); err != nil {
-			logging.Logf("lsp ", "invalid JSON: %v", err)
-			continue
-		}
-		if req.Method == "" {
-			// A response from client; ignore
-			continue
-		}
-		if handledInline(req.Method) {
-			s.handle(req)
-		} else {
-			// Track every request goroutine so Run's deferred inflight.Wait()
-			// catches them all and prevents use-after-close writes to s.out.
-			s.inflight.Add(1)
-			go func(r Request) {
-				defer s.inflight.Done()
-				s.handle(r)
-			}(req)
-		}
+		s.dispatch(res.body)
 		if s.exited.Load() {
 			return nil
 		}
 	}
+}
+
+// readResult is one message (or the read error) from readMessages.
+type readResult struct {
+	body []byte
+	err  error
+}
+
+// readMessages reads messages on a goroutine and delivers them one at a time,
+// in order; the next message is only read once the previous one was taken.
+// The goroutine ends after a read error or once done is closed.
+func (s *Server) readMessages(done <-chan struct{}) <-chan readResult {
+	ch := make(chan readResult)
+	go func() {
+		for {
+			body, err := s.readMessage()
+			select {
+			case ch <- readResult{body: body, err: err}:
+			case <-done:
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return ch
+}
+
+// dispatch decodes one message and handles it, inline for document sync
+// notifications and "exit", otherwise on a tracked goroutine.
+func (s *Server) dispatch(body []byte) {
+	var req Request
+	if err := json.Unmarshal(body, &req); err != nil {
+		logging.Logf("lsp ", "invalid JSON: %v", err)
+		return
+	}
+	if req.Method == "" {
+		// A response from client; ignore
+		return
+	}
+	if handledInline(req.Method) {
+		s.handle(req)
+		return
+	}
+	// Track every request goroutine so Run's deferred inflight.Wait()
+	// catches them all and prevents use-after-close writes to s.out.
+	s.inflight.Add(1)
+	go func(r Request) {
+		defer s.inflight.Done()
+		s.handle(r)
+	}(req)
 }
 
 // handledInline reports whether method must be handled on the read loop

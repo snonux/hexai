@@ -10,14 +10,15 @@ import (
 // isFileIgnored checks whether the file at the given LSP URI should be ignored.
 // Returns false when no ignore checker is configured.
 func (s *Server) isFileIgnored(uri string) (bool, string) {
-	if s.ignoreChecker == nil {
+	checker := s.currentIgnoreChecker()
+	if checker == nil {
 		return false, ""
 	}
 	absPath := uriToPath(uri)
 	if absPath == "" {
 		return false, ""
 	}
-	return s.ignoreChecker.IsIgnored(absPath)
+	return checker.IsIgnored(absPath)
 }
 
 // ignoreLSPNotifyEnabled returns whether to show "file ignored" completion items
@@ -39,4 +40,9 @@ func uriToPath(uri string) string {
 		return ""
 	}
 	return parsed.Path
+}
+
+// pathToURI converts an absolute file path to a percent-encoded file:// URI.
+func pathToURI(path string) string {
+	return (&url.URL{Scheme: "file", Path: path}).String()
 }

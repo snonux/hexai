@@ -12,29 +12,26 @@ type inlineTag struct {
 
 // findInlineTag returns the first inline prompt tag on line.
 func (s *Server) findInlineTag(line string) (inlineTag, bool) {
-	openStr, _, openChar, closeChar := s.inlineMarkers()
-	_, l, r, ok := findStrictInlineTag(line, openStr, openChar, closeChar)
-	whole := hasDoubleOpenTrigger(line, openStr, openChar, closeChar)
-	if !ok {
-		if !whole {
-			return inlineTag{}, false
-		}
-		l, r = 0, len(line)
-	}
-	return inlineTag{text: line[l:r], start: l, end: r, wholeLine: whole}, true
+	return s.markerSet().findTag(line)
 }
 
 // findInlineTagLine returns the index of the line nearest to lineIdx whose
 // inline prompt tag equals tagText, together with that tag, or -1.
 func (s *Server) findInlineTagLine(lines []string, lineIdx int, tagText string) (int, inlineTag) {
+	m := s.markerSet()
+	match := func(i int) (inlineTag, bool) {
+		if i < 0 || i >= len(lines) {
+			return inlineTag{}, false
+		}
+		tag, ok := m.findTag(lines[i])
+		return tag, ok && tag.text == tagText
+	}
 	for dist := 0; dist < len(lines); dist++ {
-		for _, i := range []int{lineIdx - dist, lineIdx + dist} {
-			if i < 0 || i >= len(lines) {
-				continue
-			}
-			if tag, ok := s.findInlineTag(lines[i]); ok && tag.text == tagText {
-				return i, tag
-			}
+		if tag, ok := match(lineIdx - dist); ok {
+			return lineIdx - dist, tag
+		}
+		if tag, ok := match(lineIdx + dist); ok {
+			return lineIdx + dist, tag
 		}
 	}
 	return -1, inlineTag{}
