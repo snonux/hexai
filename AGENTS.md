@@ -3,6 +3,7 @@
 ## Project Structure & Module Organization
 
 - `README.md`: Project overview and quick context.
+- Keep the chapter list in `docs/guide/index.md` and each chapter in a numbered Markdown file beside it. Update the index and adjacent chapter links when adding or moving chapters.
 - `assets/`: Images and brand assets
 - `scripts/`: Helper tools and maintenance scripts.
 
