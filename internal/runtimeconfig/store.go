@@ -84,7 +84,10 @@ func (s *Store) Set(cfg appconfig.App) []Change {
 // valid. ctx is forwarded to the config loader so a cancelled caller (e.g. a
 // shutting-down server) aborts the blocking file reads.
 func (s *Store) Reload(ctx context.Context, logger *log.Logger, opts appconfig.LoadOptions) ([]Change, error) {
-	cfg := appconfig.LoadWithOptions(ctx, logger, opts)
+	cfg, err := appconfig.LoadWithErrors(ctx, logger, opts)
+	if err != nil {
+		return nil, err
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}

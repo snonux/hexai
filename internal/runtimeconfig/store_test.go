@@ -3,15 +3,77 @@ package runtimeconfig
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"git.buetow.org/hexai/internal/appconfig"
 )
+
+func TestStoreReloadRejectsMalformedTOML(t *testing.T) {
+	logger := log.New(io.Discard, "", 0)
+	for _, tc := range []struct {
+		name   string
+		file   string
+		logger *log.Logger
+	}{
+		{"global", "config.toml", logger},
+		{"project", appconfig.ProjectConfigFilename, logger},
+		{"explicit", "custom.toml", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", root)
+			dir := filepath.Join(root, "hexai")
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			opts := appconfig.LoadOptions{ProjectRoot: dir, IgnoreEnv: true}
+			path := filepath.Join(dir, tc.file)
+			if tc.file == "custom.toml" {
+				opts.ConfigPath = path
+			}
+			if err := os.WriteFile(path, []byte("[ollama\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			initial := appconfig.Load(t.Context(), nil)
+			initial.OllamaBaseURL = "http://localhost:11434"
+			store := New(initial)
+			store.Subscribe(func(_, _ appconfig.App) { t.Error("notified listener after failed reload") })
+
+			changes, err := store.Reload(t.Context(), tc.logger, opts)
+			if err == nil || !strings.Contains(err.Error(), path) {
+				t.Errorf("expected load error identifying %s, got %v", path, err)
+			}
+			if got := store.Snapshot(); len(changes) != 0 || !reflect.DeepEqual(got, initial) {
+				t.Errorf("failed reload changed snapshot: %v", Diff(initial, got))
+			}
+		})
+	}
+}
+
+func TestStoreReloadRejectsMissingExplicitFileAndCancellation(t *testing.T) {
+	dir := t.TempDir()
+	opts := appconfig.LoadOptions{ConfigPath: filepath.Join(dir, "missing.toml"), ProjectRoot: dir, IgnoreEnv: true}
+	store := New(appconfig.App{CoreConfig: appconfig.CoreConfig{MaxTokens: 127}})
+	store.Subscribe(func(_, _ appconfig.App) { t.Error("notified listener after failed reload") })
+	if _, err := store.Reload(t.Context(), nil, opts); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing explicit config: got %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := store.Reload(ctx, nil, opts); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled reload: got %v", err)
+	}
+	if got := store.Snapshot().MaxTokens; got != 127 {
+		t.Errorf("max_tokens changed to %d", got)
+	}
+}
 
 func TestStoreReloadSkipsEnvOverrides(t *testing.T) {
 	logger := log.New(io.Discard, "", 0)
@@ -179,11 +241,11 @@ func TestSet_NoChanges(t *testing.T) {
 }
 
 func TestReload_NilLogger(t *testing.T) {
-	// Reload with nil logger should not panic; it exercises the nil-logger guard
-	// in Reload (skipping logger.Print). LoadWithOptions returns defaults when
-	// logger is nil, so the store gets default config applied.
+	// With both optional files absent, a reload should apply defaults.
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
 	store := New(appconfig.App{CoreConfig: appconfig.CoreConfig{MaxTokens: 1}})
-	changes, err := store.Reload(context.Background(), nil, appconfig.LoadOptions{IgnoreEnv: true})
+	changes, err := store.Reload(context.Background(), nil, appconfig.LoadOptions{ProjectRoot: dir, IgnoreEnv: true})
 	if err != nil {
 		t.Fatalf("reload failed: %v", err)
 	}

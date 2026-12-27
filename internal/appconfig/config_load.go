@@ -2,6 +2,7 @@ package appconfig
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -27,45 +28,44 @@ func Load(ctx context.Context, logger *log.Logger) App {
 // ctx is honored before performing the blocking file I/O so a cancelled caller
 // gets a clean default config back instead of stalling on disk access.
 func LoadWithOptions(ctx context.Context, logger *log.Logger, opts LoadOptions) App {
-	cfg := newDefaultConfig()
 	if logger == nil {
-		return cfg // Return defaults if no logger is provided (e.g. in tests)
+		return newDefaultConfig()
 	}
-	// Respect cancellation up front: config loading touches several files and
-	// there is no value in starting that work once the caller has given up.
+	cfg, err := LoadWithErrors(ctx, logger, opts)
+	if err != nil {
+		logger.Print(err)
+	}
+	return cfg
+}
+
+// LoadWithErrors merges all available layers and reports any load failures.
+// Reload callers must discard the partial result on error.
+func LoadWithErrors(ctx context.Context, logger *log.Logger, opts LoadOptions) (App, error) {
+	cfg := newDefaultConfig()
 	if ctx != nil && ctx.Err() != nil {
-		logger.Printf("config load cancelled: %v", ctx.Err())
-		return cfg
+		return cfg, fmt.Errorf("config load cancelled: %w", ctx.Err())
 	}
 
-	// Step 1: Load global config file
-	configPath := strings.TrimSpace(opts.ConfigPath)
-	if configPath != "" {
-		if fileCfg, err := loadFromFile(configPath, logger); err == nil && fileCfg != nil {
-			cfg.mergeWith(fileCfg)
-		} else if err != nil {
-			logger.Printf("cannot open config file %s: %v", configPath, err)
-		}
-	} else {
-		path, err := getConfigPath()
-		if err != nil {
-			logger.Printf("%v", err)
-		} else if fileCfg, err := loadFromFile(path, logger); err == nil && fileCfg != nil {
-			cfg.mergeWith(fileCfg)
-		}
-	}
-
-	// Step 2: Load per-project config (.hexaiconfig.toml at git repo root).
-	// Project config overrides global config but is itself overridden by env vars.
-	loadProjectConfig(logger, opts, &cfg)
-
-	// Step 3: Environment overrides (always take precedence over all config files)
+	globalErr := loadGlobalConfig(logger, opts, &cfg)
+	projectErr := loadProjectConfig(logger, opts, &cfg)
 	if !opts.IgnoreEnv {
 		if envCfg := loadFromEnv(logger); envCfg != nil {
 			cfg.mergeWith(envCfg)
 		}
 	}
-	return cfg
+	return cfg, errors.Join(globalErr, projectErr)
+}
+
+func loadGlobalConfig(logger *log.Logger, opts LoadOptions, cfg *App) error {
+	configPath := strings.TrimSpace(opts.ConfigPath)
+	if configPath != "" {
+		return mergeConfigFile(configPath, logger, cfg, false)
+	}
+	path, err := getConfigPath()
+	if err != nil {
+		return err
+	}
+	return mergeConfigFile(path, logger, cfg, true)
 }
 
 // ConfigPath returns the default config file path
@@ -138,37 +138,42 @@ func getConfigPath() (string, error) {
 
 // loadProjectConfig attempts to load .hexaiconfig.toml from the project root and
 // merges it into cfg. Uses opts.ProjectRoot if set, otherwise auto-detects via FindGitRoot().
-func loadProjectConfig(logger *log.Logger, opts LoadOptions, cfg *App) {
+func loadProjectConfig(logger *log.Logger, opts LoadOptions, cfg *App) error {
 	projectRoot := strings.TrimSpace(opts.ProjectRoot)
 	if projectRoot == "" {
 		projectRoot = FindGitRoot()
 	}
 	if projectRoot == "" {
-		return
+		return nil
 	}
-	projectCfgPath := filepath.Join(projectRoot, ProjectConfigFilename)
-	if projCfg, err := loadFromFile(projectCfgPath, logger); err == nil && projCfg != nil {
-		cfg.mergeWith(projCfg)
+	return mergeConfigFile(filepath.Join(projectRoot, ProjectConfigFilename), logger, cfg, true)
+}
+
+func mergeConfigFile(path string, logger *log.Logger, cfg *App, optional bool) error {
+	layer, err := loadFromFile(path, logger)
+	if optional && errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
+	if err != nil {
+		return err
+	}
+	cfg.mergeWith(layer)
+	return nil
 }
 
 // loadFromFile reads a TOML config file, validates it, and returns the parsed App.
-// Returns (nil, err) on I/O or parse errors; returns (nil, nil) when the file does not exist.
 func loadFromFile(path string, logger *log.Logger) (*App, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		if !os.IsNotExist(err) && logger != nil {
-			logger.Printf("cannot open TOML config file %s: %v", path, err)
-		}
 		return nil, err
 	}
 
-	tables, raw, err := decodeTOML(b, path, logger)
+	tables, raw, err := decodeTOML(b)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid TOML config file %s: %w", path, err)
 	}
 	if err := rejectLegacyKeys(raw); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid config file %s: %w", path, err)
 	}
 	if logger != nil {
 		logger.Printf("loaded configuration from %s (TOML)", path)
@@ -184,22 +189,14 @@ func loadFromFile(path string, logger *log.Logger) (*App, error) {
 
 // decodeTOML parses raw TOML bytes into both the typed fileConfig and a raw map
 // for validation and defensive integer handling.
-func decodeTOML(b []byte, path string, logger *log.Logger) (*fileConfig, map[string]any, error) {
+func decodeTOML(b []byte) (*fileConfig, map[string]any, error) {
 	var tables fileConfig
-	errTables := toml.NewDecoder(strings.NewReader(string(b))).Decode(&tables)
-	var raw map[string]any
-	errRaw := toml.Unmarshal(b, &raw)
-	if errTables != nil {
-		if logger != nil {
-			logger.Printf("invalid TOML config file %s: %v", path, errTables)
-		}
-		return nil, nil, errTables
+	if err := toml.Unmarshal(b, &tables); err != nil {
+		return nil, nil, err
 	}
-	if errRaw != nil {
-		if logger != nil {
-			logger.Printf("invalid TOML config file %s: %v", path, errRaw)
-		}
-		return nil, nil, errRaw
+	var raw map[string]any
+	if err := toml.Unmarshal(b, &raw); err != nil {
+		return nil, nil, err
 	}
 	return &tables, raw, nil
 }
