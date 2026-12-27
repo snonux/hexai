@@ -65,7 +65,7 @@ func TestCLIBuiltinFallbackAfterNamedPrimary(t *testing.T) {
 	if out.String() != "fallback answer" || !strings.Contains(meta.String(), "ollama:backup:") {
 		t.Fatalf("output=%q stderr=%q", out.String(), meta.String())
 	}
-	key := cliResponseCacheKey{Provider: "ollama", BaseURL: fallback, Model: "backup", Messages: msgs}
+	key := cliResponseCacheKey{Provider: "ollama", BaseURL: fallback, Model: "backup", Messages: msgs, Temperature: floatPtr(0.2)}
 	if cached, _, ok := lookupCLIResponseCache(t.Context(), key); !ok || cached != out.String() {
 		t.Fatalf("fallback cache hit=%v answer=%q", ok, cached)
 	}

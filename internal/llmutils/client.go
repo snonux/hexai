@@ -28,6 +28,11 @@ func ProviderProfileFor(cfg appconfig.App, name string) (appconfig.ProviderProfi
 	if profile, ok := cfg.ProviderProfiles[key]; ok {
 		return profile, true
 	}
+	return BuiltinProviderProfile(cfg, key)
+}
+
+// BuiltinProviderProfile reads the provider settings after profile resolution.
+func BuiltinProviderProfile(cfg appconfig.App, key string) (appconfig.ProviderProfile, bool) {
 	typeName := CanonicalProvider(key)
 	profile := appconfig.ProviderProfile{Type: typeName}
 	switch typeName {

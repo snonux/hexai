@@ -40,6 +40,33 @@ func TestCLINamedProfileCacheHits(t *testing.T) {
 	}
 }
 
+func TestCLICacheKeyEffectiveTemperature(t *testing.T) {
+	for _, tt := range []struct {
+		provider, model string
+		override, want  *float64
+	}{
+		{"ollama", "m", nil, floatPtr(0.7)},
+		{"ollama", "m", floatPtr(0), floatPtr(0)},
+		{"openai", "gpt-5", floatPtr(0), floatPtr(1)},
+		{"openrouter", "gpt-5", floatPtr(0), floatPtr(1)},
+		{"anthropic", "claude-haiku", floatPtr(0), nil},
+	} {
+		t.Run(tt.provider, func(t *testing.T) {
+			cfg := appconfig.App{ProviderConfig: appconfig.ProviderConfig{
+				ProviderProfiles: map[string]appconfig.ProviderProfile{"p": {Type: tt.provider, Model: tt.model, Temperature: floatPtr(0.7)}},
+			}}
+			job := cliJob{cfg: cfg, entry: appconfig.SurfaceConfig{Provider: "p", Temperature: tt.override}}
+			key := cliTargetPlans(job)[0].cacheKey(nil)
+			if (key.Temperature == nil) != (tt.want == nil) {
+				t.Fatalf("temperature present = %t, want %t", key.Temperature != nil, tt.want != nil)
+			}
+			if tt.want != nil && *key.Temperature != *tt.want {
+				t.Fatalf("cache temperature = %g, want %g", *key.Temperature, *tt.want)
+			}
+		})
+	}
+}
+
 func TestCLICacheKeyIncludesBaseURL(t *testing.T) {
 	mk := func(url string) cliResponseCacheKey {
 		cfg := appconfig.App{CoreConfig: appconfig.CoreConfig{Provider: "p"}, ProviderConfig: appconfig.ProviderConfig{

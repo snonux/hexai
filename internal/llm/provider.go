@@ -104,10 +104,11 @@ type CodeCompleter interface {
 
 // Options for a request. Providers may ignore unsupported fields.
 type Options struct {
-	Model       string
-	Temperature float64
-	MaxTokens   int
-	Stop        []string
+	Model          string
+	Temperature    float64
+	MaxTokens      int
+	Stop           []string
+	temperatureSet bool
 }
 
 // RequestOption mutates Options.
@@ -116,8 +117,38 @@ type RequestOption func(*Options)
 // WithModel sets the model name for a request.
 func WithModel(model string) RequestOption { return func(o *Options) { o.Model = model } }
 
-// WithTemperature sets the sampling temperature for a request.
-func WithTemperature(t float64) RequestOption { return func(o *Options) { o.Temperature = t } }
+// WithTemperature overrides the provider default, including when t is zero.
+func WithTemperature(t float64) RequestOption {
+	return func(o *Options) {
+		o.Temperature = t
+		o.temperatureSet = true
+	}
+}
+
+func (o Options) temperatureOr(fallback *float64) *float64 {
+	// Nonzero values also support callers constructing Options directly.
+	if o.temperatureSet || o.Temperature != 0 {
+		return &o.Temperature
+	}
+	return fallback
+}
+
+// ModelTemperature applies model constraints to a resolved sampling temperature.
+// The request body and cache key must agree even if the model ignores an override.
+func ModelTemperature(provider, model string, temp *float64) *float64 {
+	switch provider {
+	case "openai", "openrouter":
+		if requiresMaxCompletionTokens(model) && (temp == nil || *temp != 1) {
+			forced := 1.0
+			return &forced
+		}
+	case "anthropic":
+		if strings.Contains(strings.ToLower(model), "haiku") {
+			return nil
+		}
+	}
+	return temp
+}
 
 // WithMaxTokens sets the maximum number of tokens to generate.
 func WithMaxTokens(n int) RequestOption { return func(o *Options) { o.MaxTokens = n } }
@@ -255,11 +286,12 @@ func lookupProviderFactory(provider string) (ProviderFactory, bool) {
 	return factory, ok
 }
 
-func withDefaultTemperature(configured *float64, fallback float64) *float64 {
+// DefaultTemperature supplies the built-in sampling default when unconfigured.
+func DefaultTemperature(configured *float64) *float64 {
 	if configured != nil {
 		return configured
 	}
-	v := fallback
+	v := 0.2
 	return &v
 }
 
