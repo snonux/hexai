@@ -11,6 +11,32 @@ import (
 	"testing"
 )
 
+func TestMissingCoverageHint(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("PATH", dir) // Fail the refresh without clearing the Go test cache.
+	out, err := os.Create("output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, printed := os.Stdout, coveragePrinted
+	t.Cleanup(func() {
+		os.Stdout, coveragePrinted = stdout, printed
+	})
+	os.Stdout, coveragePrinted = out, make(chan struct{}, 1)
+	printCoverage()
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "No coverage profile found (run 'mage coverage').") {
+		t.Fatalf("expected only 'mage coverage' in the missing profile hint, got:\n%s", data)
+	}
+}
+
 func TestCoverageExceptions(t *testing.T) {
 	t.Setenv("HEXAI_COVER_EXCEPT", " /generated/ , , /examples/ ")
 	want := []string{"/cmd/", "/generated/", "/examples/"}

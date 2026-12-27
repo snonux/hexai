@@ -168,7 +168,7 @@ func printCoverage() {
 		profile = "docs/coverage.out"
 	}
 	if profile == "" {
-		fmt.Println("[coverage] No coverage profile found (run 'mage cover' or 'mage coverall').")
+		fmt.Println("[coverage] No coverage profile found (run 'mage coverage').")
 		return
 	}
 	pct, ok := totalCoveragePercent(profile)
