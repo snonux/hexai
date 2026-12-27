@@ -3,14 +3,101 @@ package hexaicli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"git.buetow.org/hexai/internal/appconfig"
 	"git.buetow.org/hexai/internal/llm"
+	"git.buetow.org/hexai/internal/llm/policy"
 	"git.buetow.org/hexai/internal/llmutils"
 )
+
+func ollamaFixture(t *testing.T, model string, status int, calls *atomic.Int32) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var req struct{ Model string }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != model {
+			t.Errorf("got model %q, want %q (decode error %v)", req.Model, model, err)
+		}
+		w.WriteHeader(status)
+		if status == http.StatusOK {
+			_, _ = io.WriteString(w, `{"message":{"content":"fallback answer"},"done":true}`)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+func TestCLIBuiltinFallbackAfterNamedPrimary(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HEXAI_OLLAMA_API_KEY", "")
+	t.Setenv("OLLAMA_API_KEY", "")
+	if err := llm.RegisterAllProviders(); err != nil {
+		t.Fatal(err)
+	}
+	var primaryCalls, fallbackCalls atomic.Int32
+	primary := ollamaFixture(t, "primary", http.StatusServiceUnavailable, &primaryCalls)
+	fallback := ollamaFixture(t, "backup", http.StatusOK, &fallbackCalls)
+	cfg := appconfig.App{ProviderConfig: appconfig.ProviderConfig{
+		OllamaBaseURL: fallback, OllamaModel: "backup",
+		ProviderProfiles: map[string]appconfig.ProviderProfile{
+			"first": {Type: "ollama", BaseURL: primary, Model: "primary"},
+		},
+		CLIConfigs: []appconfig.SurfaceConfig{{Provider: "first", FallbackProvider: "ollama"}},
+	}}
+	jobs, err := buildCLIJobs(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := buildMessages("fallback endpoint")
+	var out, meta bytes.Buffer
+	err = runCLIJobs(t.Context(), jobs, msgs, "", &out, &meta, newClientFromApp, nil)
+	if err != nil || primaryCalls.Load() != policy.RetryMaxAttempts || fallbackCalls.Load() != 1 {
+		t.Fatalf("primary calls=%d fallback calls=%d error=%v", primaryCalls.Load(), fallbackCalls.Load(), err)
+	}
+	if out.String() != "fallback answer" || !strings.Contains(meta.String(), "ollama:backup:") {
+		t.Fatalf("output=%q stderr=%q", out.String(), meta.String())
+	}
+	key := cliResponseCacheKey{Provider: "ollama", BaseURL: fallback, Model: "backup", Messages: msgs}
+	if cached, _, ok := lookupCLIResponseCache(t.Context(), key); !ok || cached != out.String() {
+		t.Fatalf("fallback cache hit=%v answer=%q", ok, cached)
+	}
+	key.BaseURL, key.Model = primary, "primary"
+	if _, _, ok := lookupCLIResponseCache(t.Context(), key); ok {
+		t.Fatal("fallback answer cached under the failed primary")
+	}
+}
+
+func TestCLISameProviderModelOverrides(t *testing.T) {
+	for _, override := range []string{"", "alternate"} {
+		cfg := appconfig.App{ProviderConfig: appconfig.ProviderConfig{
+			OllamaModel: "default",
+			CLIConfigs: []appconfig.SurfaceConfig{{
+				Provider: "ollama", Model: "primary", FallbackProvider: "ollama", FallbackModel: override,
+			}},
+		}}
+		jobs, err := buildCLIJobs(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plans := cliTargetPlans(jobs[0])
+		want := "default"
+		if override != "" {
+			want = override
+		}
+		if plans[0].req.model != "primary" || plans[1].req.model != want || plans[1].cfg.OllamaModel != want {
+			t.Errorf("override=%q primary=%q fallback=%q client model=%q, want fallback=%q",
+				override, plans[0].req.model, plans[1].req.model, plans[1].cfg.OllamaModel, want)
+		}
+	}
+}
 
 type cliFailoverClient struct {
 	name string

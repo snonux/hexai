@@ -308,8 +308,9 @@ func TestBuildCLIJobs_MultiEntries(t *testing.T) {
 	if jobs[1].provider != "anthropic" || jobs[1].req.model != "claude" {
 		t.Fatalf("unexpected second job: %+v", jobs[1])
 	}
-	if jobs[0].cfg.Provider != "openai" || jobs[1].cfg.Provider != "anthropic" {
-		t.Fatalf("unexpected derived configs: %+v", jobs)
+	first, second := cliTargetPlans(jobs[0])[0], cliTargetPlans(jobs[1])[0]
+	if first.cfg.Provider != "openai" || second.cfg.Provider != "anthropic" {
+		t.Fatalf("unexpected derived providers: %q, %q", first.cfg.Provider, second.cfg.Provider)
 	}
 }
 

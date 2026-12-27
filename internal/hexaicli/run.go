@@ -31,7 +31,7 @@ type cliJob struct {
 	index    int
 	provider string
 	entry    appconfig.SurfaceConfig
-	cfg      appconfig.App
+	cfg      appconfig.App // original settings for resolving each target independently
 	req      requestArgs
 	// announce, when set, prints the provider label of the target that
 	// answers before its streamed output (single job with a fallback).
@@ -60,7 +60,7 @@ func buildCLIJobs(cfg appconfig.App) ([]cliJob, error) {
 		provider = llmutils.CanonicalProvider(provider)
 		derived := llmutils.ConfigForProvider(cfg, provider, entry.Model)
 		req := buildCLIRequest(entry, provider, derived)
-		jobs = append(jobs, cliJob{index: i, provider: provider, entry: entry, cfg: derived, req: req})
+		jobs = append(jobs, cliJob{index: i, provider: provider, entry: entry, cfg: cfg, req: req})
 	}
 	return jobs, nil
 }
