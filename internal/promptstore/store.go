@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"sync"
 
 	"git.buetow.org/hexai/internal/textutil"
@@ -101,26 +102,21 @@ func (s *JSONLStore) List(cursor string, limit int) ([]Prompt, string, error) {
 		return allPrompts[i].Name < allPrompts[j].Name
 	})
 
-	// Handle pagination
-	startIdx := 0
-	if cursor != "" {
-		// Simple cursor: index as string; a malformed cursor leaves startIdx at 0.
-		_, _ = fmt.Sscanf(cursor, "%d", &startIdx)
+	// Empty or malformed cursors restart at the first page.
+	startIdx, err := strconv.Atoi(cursor)
+	if err != nil || startIdx < 0 {
+		startIdx = 0
 	}
 
 	if startIdx >= len(allPrompts) {
 		return []Prompt{}, "", nil
 	}
 
-	endIdx := startIdx + limit
-	if endIdx > len(allPrompts) {
-		endIdx = len(allPrompts)
-	}
-
+	endIdx := startIdx + min(limit, len(allPrompts)-startIdx)
 	result := allPrompts[startIdx:endIdx]
 	nextCursor := ""
 	if endIdx < len(allPrompts) {
-		nextCursor = fmt.Sprintf("%d", endIdx)
+		nextCursor = strconv.Itoa(endIdx)
 	}
 
 	return result, nextCursor, nil

@@ -3,8 +3,11 @@ package promptstore
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -116,6 +119,45 @@ func TestJSONLStore_List(t *testing.T) {
 	}
 	if cursor2 == "" {
 		t.Error("List() expected cursor2, got empty")
+	}
+}
+
+func TestJSONLStore_ListPageBounds(t *testing.T) {
+	store, err := NewJSONLStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, _, err := store.List("", math.MaxInt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := len(all)
+	for _, tc := range []struct {
+		name, cursor string
+		limit        int
+		want         []Prompt
+		next         string
+	}{
+		{"valid page", "1", 1, all[1:2], "2"},
+		{"trailing text", "1x", 1, all[:1], "1"},
+		{"overflowing cursor", "99999999999999999999", 1, all[:1], "1"},
+		{"at end", strconv.Itoa(n), 1, []Prompt{}, ""},
+		{"past end", strconv.Itoa(n + 1), 1, []Prompt{}, ""},
+		{"negative cursor", "-1", 1, all[:1], "1"},
+		{"maximum limit", "1", math.MaxInt, all[1:], ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, next, err := store.List(tc.cursor, tc.limit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.EqualFunc(got, tc.want, func(a, b Prompt) bool { return a.Name == b.Name }) {
+				t.Errorf("List(%q, %d) returned unexpected prompts", tc.cursor, tc.limit)
+			}
+			if next != tc.next {
+				t.Errorf("next cursor = %q, want %q", next, tc.next)
+			}
+		})
 	}
 }
 
