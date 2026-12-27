@@ -2,6 +2,7 @@
 package slashcommands
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -119,28 +120,34 @@ func (s *Syncer) SyncAll(store promptstore.PromptStore) error {
 		return fmt.Errorf("syncer is disabled")
 	}
 
-	// List all prompts (no pagination, use large limit)
-	prompts, _, err := store.List("", 1000)
-	if err != nil {
-		return fmt.Errorf("cannot list prompts: %w", err)
-	}
-
 	count := 0
-	var errors []error
-
-	for i := range prompts {
-		if err := s.Sync(&prompts[i], OpCreate); err != nil {
-			errors = append(errors, fmt.Errorf("%s: %w", prompts[i].Name, err))
-		} else {
-			count++
+	var failures []error
+	var listErr error
+	cursor := ""
+	for {
+		prompts, next, err := store.List(cursor, 1000)
+		if err != nil {
+			listErr = fmt.Errorf("cannot list prompts: %w", err)
+			break
 		}
+		for i := range prompts {
+			if err := s.Sync(&prompts[i], OpCreate); err != nil {
+				failures = append(failures, fmt.Errorf("%s: %w", prompts[i].Name, err))
+			} else {
+				count++
+			}
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
 	}
 
-	if len(errors) > 0 {
-		return fmt.Errorf("synced %d prompts with %d errors: %v", count, len(errors), errors)
+	if len(failures) > 0 {
+		summary := fmt.Errorf("synced %d prompts with %d errors: %v", count, len(failures), failures)
+		return errors.Join(summary, listErr)
 	}
-
-	return nil
+	return listErr
 }
 
 // atomicWrite writes data to a file atomically using temp file + rename.

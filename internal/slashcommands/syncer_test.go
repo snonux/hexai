@@ -1,6 +1,7 @@
 package slashcommands
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -280,6 +281,67 @@ func TestSyncAll(t *testing.T) {
 		if _, err := os.Stat(filename); os.IsNotExist(err) {
 			t.Errorf("SyncAll() should create file for prompt %q", p.Name)
 		}
+	}
+}
+
+type pagedPromptStore struct {
+	promptstore.PromptStore
+	lastErr error
+}
+
+func (s pagedPromptStore) List(cursor string, _ int) ([]promptstore.Prompt, string, error) {
+	switch cursor {
+	case "":
+		return []promptstore.Prompt{{Name: "first"}}, "page-two", nil
+	case "page-two":
+		return []promptstore.Prompt{{Name: "second"}}, "page-three", nil
+	case "page-three":
+		if s.lastErr != nil {
+			return nil, "", s.lastErr
+		}
+		return []promptstore.Prompt{{Name: "third"}}, "", nil
+	default:
+		return nil, "", errors.New("unexpected cursor")
+	}
+}
+
+func TestSyncAll_Pages(t *testing.T) {
+	syncer := &Syncer{commandsDir: t.TempDir(), enabled: true}
+	if err := syncer.SyncAll(pagedPromptStore{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"first", "second", "third"} {
+		if _, err := os.ReadFile(filepath.Join(syncer.commandsDir, MakeFilename(name))); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func TestSyncAll_LaterPageError(t *testing.T) {
+	syncer := &Syncer{commandsDir: t.TempDir(), enabled: true}
+	listErr := errors.New("last page unavailable")
+	if err := syncer.SyncAll(pagedPromptStore{lastErr: listErr}); !errors.Is(err, listErr) {
+		t.Fatalf("SyncAll() = %v, want %v", err, listErr)
+	}
+}
+
+func TestSyncAll_PageWriteErrors(t *testing.T) {
+	syncer := &Syncer{commandsDir: t.TempDir(), enabled: true}
+	// Directories at the target paths prevent renaming the command files.
+	for _, name := range []string{"first", "second"} {
+		if err := os.Mkdir(filepath.Join(syncer.commandsDir, MakeFilename(name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := syncer.SyncAll(pagedPromptStore{})
+	if err == nil || !strings.Contains(err.Error(), "synced 1 prompts with 2 errors") ||
+		!strings.Contains(err.Error(), "first:") || !strings.Contains(err.Error(), "second:") {
+		t.Errorf("expected both write failures and one success, got %v", err)
+	}
+	listErr := errors.New("last page unavailable")
+	err = syncer.SyncAll(pagedPromptStore{lastErr: listErr})
+	if !errors.Is(err, listErr) || !strings.Contains(err.Error(), "first:") || !strings.Contains(err.Error(), "second:") {
+		t.Errorf("expected both write failures and a list error, got %v", err)
 	}
 }
 
