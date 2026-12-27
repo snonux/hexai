@@ -83,21 +83,37 @@ func TestCompletionCache_ApplyOptions(t *testing.T) {
 }
 
 func TestCompletionCache_LateResultsAfterApplyOptions(t *testing.T) {
-	s := newTestServer()
-	cfg := s.cfg
-	s.ApplyOptions(ServerOptions{Config: &cfg, Client: &countingLLM{}})
-	p := CompletionParams{Position: Position{Character: 4}, TextDocument: TextDocumentIdentifier{URI: "file://x.go"}}
-	plan, _, handled := s.completion.prepareCompletionPlan(p, "", "foo.", "", "", "", false, "", false)
-	if handled {
-		t.Fatal("expected a completion job")
-	}
-	replacement := &countingLLM{}
-	s.ApplyOptions(ServerOptions{Config: &cfg, Client: replacement})
-	// Complete both writes from the old plan after the client was replaced.
-	s.completionCachePut(completionTargetCacheKey(plan.cacheKey, "fake", "m"), "stale")
-	s.storePendingCompletion(plan.cacheKey, []CompletionItem{{Label: "stale"}})
-	items, ok, _ := s.completion.tryLLMCompletion(p, "", "foo.", "", "", "", false, "")
-	if !ok || len(items) == 0 || replacement.calls != 1 {
-		t.Fatalf("expected a fresh completion, got items=%v calls=%d", items, replacement.calls)
+	for _, source := range []string{"cache", "pending"} {
+		t.Run(source, func(t *testing.T) {
+			s := newTestServer()
+			cfg := s.cfg
+			first := &countingLLM{}
+			s.ApplyOptions(ServerOptions{Config: &cfg, Client: first})
+			p := CompletionParams{Position: Position{Character: 4}, TextDocument: TextDocumentIdentifier{URI: "file://x.go"}}
+			plan, _, handled := s.completion.prepareCompletionPlan(p, "", "foo.", "", "", "", false, "", false)
+			if handled {
+				t.Fatal("expected a completion job")
+			}
+			spec := s.buildRequestSpecs(surfaceCompletion)[0]
+			key := completionTargetCacheKey(plan.cacheKey, spec.provider, spec.effectiveModel(first.DefaultModel()))
+			storeAndCheck := func(client *countingLLM, wantLabel string, wantCalls int) {
+				t.Helper()
+				if source == "pending" {
+					s.storePendingCompletion(plan.cacheKey, []CompletionItem{{Label: "stale"}})
+				} else {
+					s.completionCachePut(key, "stale")
+				}
+				items, ok, _ := s.completion.tryLLMCompletion(p, "", "foo.", "", "", "", false, "")
+				if !ok || len(items) != 1 || items[0].Label != wantLabel || client.calls != wantCalls {
+					t.Fatalf("want label %q and calls=%d, got items=%v calls=%d", wantLabel, wantCalls, items, client.calls)
+				}
+			}
+
+			storeAndCheck(first, "stale", 0)
+			replacement := &countingLLM{}
+			s.ApplyOptions(ServerOptions{Config: &cfg, Client: replacement})
+			// The old plan finishes after the client was replaced.
+			storeAndCheck(replacement, "x := 1", 1)
+		})
 	}
 }
