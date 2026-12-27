@@ -3,8 +3,10 @@ package llm
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 type failoverTestClient struct {
@@ -89,6 +91,62 @@ func TestChatDoesNotFallBackAfterCancellation(t *testing.T) {
 	_, err := Chat(context.Background(), []Target{{Name: "primary", Client: primary}, {Name: "fallback", Client: fallback}}, nil)
 	if !errors.Is(err, context.Canceled) || fallback.calls != 0 {
 		t.Fatalf("expected cancellation without fallback, err=%v fallback calls=%d", err, fallback.calls)
+	}
+}
+
+func TestFailoverHTTPClientTimeout(t *testing.T) {
+	ctx := context.Background()
+	client := &http.Client{
+		Timeout: 10 * time.Millisecond,
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}),
+	}
+	cb := newCircuitBreaker(1, time.Hour)
+	_, timeout := doJSONRequestResilient(ctx, client, "https://example.test", nil, nil, "", testPolicy(1), cb)
+	if !errors.Is(timeout, context.DeadlineExceeded) {
+		t.Fatalf("expected HTTP client deadline, got %v", timeout)
+	}
+	if cb.Allow() {
+		t.Error("exhausted HTTP client timeout did not trip the breaker")
+	}
+	primary := &failoverTestClient{err: timeout}
+	fallback := &failoverTestClient{chat: "answer"}
+	targets := []Target{{Name: "primary", Client: primary}, {Name: "backup", Client: fallback}}
+	if result, err := Chat(ctx, targets, nil); err != nil || result.Text != "answer" {
+		t.Errorf("live caller got result=%+v err=%v", result, err)
+	}
+}
+
+func TestStreamTimeoutFailover(t *testing.T) {
+	ctx := context.Background()
+	expired, cancel := context.WithTimeout(ctx, -time.Second)
+	defer cancel()
+	for _, tc := range []struct {
+		name        string
+		ctx         context.Context
+		delta, want string
+		calls       int
+		wantErr     error
+	}{
+		{"before output", ctx, " ", "answer", 1, nil},
+		{"expired caller", expired, "", "", 0, context.DeadlineExceeded},
+		{"after output", ctx, "partial", "partial", 0, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			primary := &failoverStreamClient{
+				failoverTestClient: failoverTestClient{err: context.DeadlineExceeded},
+				deltas:             []string{tc.delta},
+			}
+			fallback := &failoverTestClient{chat: "answer"}
+			targets := []Target{{Name: "primary", Client: primary}, {Name: "backup", Client: fallback}}
+			var output string
+			_, err := Stream(tc.ctx, targets, nil, func(delta string) { output += delta })
+			if output != tc.want || fallback.calls != tc.calls || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("output=%q fallback calls=%d err=%v", output, fallback.calls, err)
+			}
+		})
 	}
 }
 

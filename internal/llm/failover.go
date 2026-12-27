@@ -40,7 +40,7 @@ func Chat(ctx context.Context, targets []Target, messages []Message, opts ...Req
 		if err == nil {
 			return Result{Target: target, Text: text}, nil
 		}
-		if !ShouldFailover(err) || isContextCancel(err) {
+		if !ShouldFailover(ctx, err) {
 			return Result{}, err
 		}
 		failures = append(failures, targetFailure(target, err))
@@ -75,7 +75,7 @@ func StreamNotify(ctx context.Context, targets []Target, messages []Message, onS
 			fw.flush()
 			return target, nil
 		}
-		if fw.emitted || !ShouldFailover(err) || isContextCancel(err) {
+		if fw.emitted || !ShouldFailover(ctx, err) {
 			fw.flush()
 			return target, err
 		}
@@ -148,7 +148,7 @@ func CodeCompletion(ctx context.Context, targets []Target, prompt, suffix string
 		if err == nil {
 			return suggestions, target, nil
 		}
-		if !ShouldFailover(err) || isContextCancel(err) {
+		if !ShouldFailover(ctx, err) {
 			return nil, target, err
 		}
 		failures = append(failures, targetFailure(target, err))
