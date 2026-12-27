@@ -25,12 +25,15 @@ func (s *JSONLStore) backupAndWrite(prompts []Prompt) error {
 
 // uniqueBackupPath returns a not-yet-existing backup path in dir of the form
 // user.jsonl.<timestamp><suffix>.
-func uniqueBackupPath(dir, suffix string) string {
+func uniqueBackupPath(dir, suffix string) (string, error) {
 	t := time.Now()
 	for {
 		path := filepath.Join(dir, userFile+"."+t.Format(backupTimeFormat)+suffix)
-		if _, err := os.Lstat(path); os.IsNotExist(err) {
-			return path
+		if _, err := os.Lstat(path); err != nil {
+			if os.IsNotExist(err) {
+				return path, nil
+			}
+			return "", err
 		}
 		t = t.Add(time.Nanosecond)
 	}
@@ -64,7 +67,10 @@ func (s *JSONLStore) backupUserPrompts() error {
 		return fmt.Errorf("read user.jsonl: %w", err)
 	}
 
-	backupPath := uniqueBackupPath(filepath.Join(s.dataDir, "backups"), "")
+	backupPath, err := uniqueBackupPath(filepath.Join(s.dataDir, "backups"), "")
+	if err != nil {
+		return fmt.Errorf("check backup path: %w", err)
+	}
 
 	// Write backup
 	if err := s.writeFileFn(backupPath, data, 0o644); err != nil {
@@ -159,12 +165,11 @@ func (s *JSONLStore) RestoreBackup(backupName string) error {
 		return fmt.Errorf("read backup: %w", err)
 	}
 
-	// Create a safety backup of current state before restore
-	if _, err := os.Stat(userPath); err == nil {
-		safetyBackup := uniqueBackupPath(filepath.Join(s.dataDir, "backups"), ".pre-restore")
-		currentData, _ := s.readFileFn(userPath)
-		// The safety backup is best-effort: a failed backup must not block the restore.
-		_ = s.writeFileFn(safetyBackup, currentData, 0o644)
+	// A failed safety backup must not block the restore.
+	if currentData, err := s.readFileFn(userPath); err == nil {
+		if safetyBackup, err := uniqueBackupPath(filepath.Join(s.dataDir, "backups"), ".pre-restore"); err == nil {
+			_ = s.writeFileFn(safetyBackup, currentData, 0o644)
+		}
 	}
 
 	// Restore from backup

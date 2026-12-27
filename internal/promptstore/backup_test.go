@@ -2,12 +2,109 @@
 package promptstore
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func storeWithInvalidBackupDir(t *testing.T) *JSONLStore {
+	t.Helper()
+	dir := t.TempDir()
+	store, err := NewJSONLStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(newTestPrompt("initial")); err != nil {
+		t.Fatal(err)
+	}
+	backupDir := filepath.Join(dir, "backups")
+	if err := os.Remove(backupDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(backupDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return store.(*JSONLStore)
+}
+
+func runWithBackupTimeout(t *testing.T, operation func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- operation() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(2 * time.Second):
+		t.Fatal("store operation stalled on invalid backup directory")
+		return nil
+	}
+}
+
+func TestCreateReturnsBackupPathError(t *testing.T) {
+	store := storeWithInvalidBackupDir(t)
+	userPath := filepath.Join(store.dataDir, userFile)
+	before, err := os.ReadFile(userPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = runWithBackupTimeout(t, func() error {
+		return store.Create(newTestPrompt("second"))
+	})
+	var pathErr *os.PathError
+	if !errors.As(err, &pathErr) || filepath.Dir(pathErr.Path) != filepath.Join(store.dataDir, "backups") {
+		t.Fatalf("Create() error = %v, want backup path error", err)
+	}
+	after, err := os.ReadFile(userPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("failed Create changed user.jsonl")
+	}
+}
+
+func TestRestoreBackupIgnoresSafetyBackupPathError(t *testing.T) {
+	store := storeWithInvalidBackupDir(t)
+	name := userFile + ".saved"
+	// Simulate a backup read that succeeded before the directory became invalid.
+	store.readFileFn = func(path string) ([]byte, error) {
+		if filepath.Base(path) == name {
+			return []byte(`{"name":"saved"}`), nil
+		}
+		return os.ReadFile(path)
+	}
+	err := runWithBackupTimeout(t, func() error { return store.RestoreBackup(name) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Get("saved"); err != nil {
+		t.Fatalf("restored prompt missing: %v", err)
+	}
+}
+
+func TestUniqueBackupPathSkipsCollision(t *testing.T) {
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now()
+		existing := filepath.Join(dir, userFile+"."+now.Format(backupTimeFormat))
+		if err := os.WriteFile(existing, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		path, err := uniqueBackupPath(dir, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := filepath.Join(dir, userFile+"."+now.Add(time.Nanosecond).Format(backupTimeFormat))
+		if path != want {
+			t.Fatalf("uniqueBackupPath() = %q, want %q", path, want)
+		}
+	})
+}
 
 func TestAutomaticBackupOnCreate(t *testing.T) {
 	tmpDir := t.TempDir()
