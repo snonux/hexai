@@ -94,8 +94,8 @@ func (cp *ColumnPrinter) PrintHeader() {
 func (cp *ColumnPrinter) PrintHeaderTo(w io.Writer) {
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
-	cp.writeLineTo(w, cp.headerCells())
-	cp.writeLineTo(w, cp.dividerCells())
+	_ = cp.writeLineTo(w, cp.headerCells())
+	_ = cp.writeLineTo(w, cp.dividerCells())
 }
 
 // SetLabels updates the provider/model labels used by the next header render.
@@ -107,17 +107,15 @@ func (cp *ColumnPrinter) SetLabels(providers, models []string) {
 }
 
 // Flush emits any buffered partial line for a column.
-func (cp *ColumnPrinter) Flush(idx int) {
+func (cp *ColumnPrinter) Flush(idx int) error {
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
-	if idx < 0 || idx >= len(cp.partial) {
-		return
+	if idx < 0 || idx >= len(cp.partial) || cp.partial[idx] == "" {
+		return nil
 	}
-	if cp.partial[idx] == "" {
-		return
-	}
-	cp.emitJobLine(idx, cp.partial[idx])
+	line := cp.partial[idx]
 	cp.partial[idx] = ""
+	return cp.emitJobLine(idx, line)
 }
 
 func (w columnWriter) Write(p []byte) (int, error) {
@@ -138,20 +136,25 @@ func (cp *ColumnPrinter) write(idx int, data string) (int, error) {
 	for strings.Contains(cp.partial[idx], "\n") {
 		line, rest, _ := strings.Cut(cp.partial[idx], "\n")
 		cp.partial[idx] = rest
-		cp.emitJobLine(idx, line)
+		if err := cp.emitJobLine(idx, line); err != nil {
+			return n, err
+		}
 	}
 	return n, nil
 }
 
-func (cp *ColumnPrinter) emitJobLine(idx int, line string) {
+func (cp *ColumnPrinter) emitJobLine(idx int, line string) error {
 	segments := cp.wrap(line)
 	for _, seg := range segments {
 		cells := make([]string, cp.columns)
 		if idx >= 0 && idx < len(cells) {
 			cells[idx] = seg
 		}
-		cp.writeLine(cells)
+		if err := cp.writeLineTo(cp.stdout, cells); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func (cp *ColumnPrinter) wrap(text string) []string {
@@ -179,10 +182,6 @@ func (cp *ColumnPrinter) wrap(text string) []string {
 		lines = append(lines, "")
 	}
 	return lines
-}
-
-func (cp *ColumnPrinter) writeLine(cells []string) {
-	cp.writeLineTo(cp.stdout, cells)
 }
 
 func (cp *ColumnPrinter) headerCells() []string {
@@ -213,7 +212,7 @@ func (cp *ColumnPrinter) dividerCells() []string {
 	return cells
 }
 
-func (cp *ColumnPrinter) writeLineTo(w io.Writer, cells []string) {
+func (cp *ColumnPrinter) writeLineTo(w io.Writer, cells []string) error {
 	if len(cells) < cp.columns {
 		extra := make([]string, cp.columns-len(cells))
 		cells = append(cells, extra...)
@@ -235,5 +234,9 @@ func (cp *ColumnPrinter) writeLineTo(w io.Writer, cells []string) {
 		}
 	}
 	builder.WriteByte('\n')
-	_, _ = w.Write([]byte(builder.String()))
+	n, err := io.WriteString(w, builder.String())
+	if err == nil && n != builder.Len() {
+		return io.ErrShortWrite
+	}
+	return err
 }

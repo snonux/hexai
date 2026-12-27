@@ -127,11 +127,14 @@ type chatRunSummary struct {
 
 func runCLIJobs(ctx context.Context, jobs []cliJob, msgs []llm.Message, input string, stdout, stderr io.Writer, clientFactory cliClientFactory, statusSink cliStatusSink) error {
 	streamSingle := len(jobs) == 1
-	results, _ := executeCLIJobs(ctx, jobs, msgs, input, stdout, stderr, streamSingle, clientFactory, statusSink)
+	results, err := executeCLIJobs(ctx, jobs, msgs, input, stdout, stderr, streamSingle, clientFactory, statusSink)
+	if err != nil {
+		return err
+	}
 	return writeCLIJobSummaries(stderr, results)
 }
 
-func executeCLIJobs(ctx context.Context, jobs []cliJob, msgs []llm.Message, input string, stdout io.Writer, stderr io.Writer, streamSingle bool, clientFactory cliClientFactory, statusSink cliStatusSink) ([]*cliJobResult, *termprint.ColumnPrinter) {
+func executeCLIJobs(ctx context.Context, jobs []cliJob, msgs []llm.Message, input string, stdout io.Writer, stderr io.Writer, streamSingle bool, clientFactory cliClientFactory, statusSink cliStatusSink) ([]*cliJobResult, error) {
 	results := make([]*cliJobResult, len(jobs))
 	printer := setupCLIPrinter(stdout, jobs)
 	directStream := streamSingle && len(jobs) == 1
@@ -154,11 +157,10 @@ func executeCLIJobs(ctx context.Context, jobs []cliJob, msgs []llm.Message, inpu
 	}
 	wg.Wait()
 	if directStream {
-		return results, printer
+		return results, nil
 	}
 	printCLIResultHeader(stderr, jobs, results, printer)
-	_ = writeCLIJobResults(stdout, results, printer)
-	return results, printer
+	return results, writeCLIJobResults(stdout, results, printer)
 }
 
 func printCLIResultHeader(stderr io.Writer, jobs []cliJob, results []*cliJobResult, printer *termprint.ColumnPrinter) {
@@ -190,10 +192,9 @@ func writeCLIJobResults(stdout io.Writer, results []*cliJobResult, printer *term
 			if result == nil || result.output == "" {
 				continue
 			}
-			if _, err := io.WriteString(printer.Writer(i), result.output); err != nil {
+			if err := writeCLIColumn(printer, i, result.output); err != nil {
 				return err
 			}
-			printer.Flush(i)
 		}
 		return nil
 	}
@@ -213,13 +214,16 @@ func setupCLIPrinter(stdout io.Writer, jobs []cliJob) *termprint.ColumnPrinter {
 	return newColumnPrinter(stdout, jobs)
 }
 
+func writeCLIColumn(printer *termprint.ColumnPrinter, idx int, output string) error {
+	if _, err := io.WriteString(printer.Writer(idx), output); err != nil {
+		return err
+	}
+	return printer.Flush(idx)
+}
+
 func writeCachedCLIJobOutput(output string, stdout io.Writer, printer *termprint.ColumnPrinter, idx int, streamOutput bool) error {
 	if printer != nil {
-		if _, err := io.WriteString(printer.Writer(idx), output); err != nil {
-			return err
-		}
-		printer.Flush(idx)
-		return nil
+		return writeCLIColumn(printer, idx, output)
 	}
 	if !streamOutput {
 		return nil
