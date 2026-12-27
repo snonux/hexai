@@ -53,3 +53,51 @@ func TestCompletionCache_TargetIdentityIncludesFallbackProfile(t *testing.T) {
 		t.Fatalf("fallback profiles must have distinct cache keys: %q", cloud)
 	}
 }
+
+func TestCompletionCache_ApplyOptions(t *testing.T) {
+	s := newTestServer()
+	cfg := s.cfg
+	cfg.MaxTokens = 64
+	first := &countingLLM{}
+	s.ApplyOptions(ServerOptions{Config: &cfg, Client: first})
+	p := CompletionParams{Position: Position{Character: 4}, TextDocument: TextDocumentIdentifier{URI: "file://x.go"}}
+	complete := func() {
+		t.Helper()
+		items, ok, _ := s.completion.tryLLMCompletion(p, "", "foo.", "", "", "", false, "")
+		if !ok || len(items) == 0 {
+			t.Fatal("expected completion items")
+		}
+	}
+	complete()
+	if first.calls != 1 {
+		t.Fatalf("initial client got %d calls, want 1", first.calls)
+	}
+	cfg.MaxTokens = 128
+	replacement := &countingLLM{}
+	s.ApplyOptions(ServerOptions{Config: &cfg, Client: replacement})
+	complete()
+	complete()
+	if replacement.calls != 1 {
+		t.Fatalf("replacement client got %d calls, want 1 followed by a cache hit", replacement.calls)
+	}
+}
+
+func TestCompletionCache_LateResultsAfterApplyOptions(t *testing.T) {
+	s := newTestServer()
+	cfg := s.cfg
+	s.ApplyOptions(ServerOptions{Config: &cfg, Client: &countingLLM{}})
+	p := CompletionParams{Position: Position{Character: 4}, TextDocument: TextDocumentIdentifier{URI: "file://x.go"}}
+	plan, _, handled := s.completion.prepareCompletionPlan(p, "", "foo.", "", "", "", false, "", false)
+	if handled {
+		t.Fatal("expected a completion job")
+	}
+	replacement := &countingLLM{}
+	s.ApplyOptions(ServerOptions{Config: &cfg, Client: replacement})
+	// Complete both writes from the old plan after the client was replaced.
+	s.completionCachePut(completionTargetCacheKey(plan.cacheKey, "fake", "m"), "stale")
+	s.storePendingCompletion(plan.cacheKey, []CompletionItem{{Label: "stale"}})
+	items, ok, _ := s.completion.tryLLMCompletion(p, "", "foo.", "", "", "", false, "")
+	if !ok || len(items) == 0 || replacement.calls != 1 {
+		t.Fatalf("expected a fresh completion, got items=%v calls=%d", items, replacement.calls)
+	}
+}

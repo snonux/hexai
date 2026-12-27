@@ -99,6 +99,10 @@ func (s *Server) reply(id json.RawMessage, result any, err *RespError) {
 }
 
 func (s *Server) completionCacheKey(p CompletionParams, above, current, below, funcCtx string, inParams bool, hasExtra bool, extraText string) string {
+	// Keep late cache and pending writes tied to the plan's original clients.
+	s.mu.RLock()
+	generation := s.configGeneration
+	s.mu.RUnlock()
 	// Normalize left-of-cursor by trimming trailing spaces/tabs
 	idx := utf16OffsetToByteOffset(current, p.Position.Character)
 	left := strings.TrimRight(current[:idx], " \t")
@@ -116,7 +120,7 @@ func (s *Server) completionCacheKey(p CompletionParams, above, current, below, f
 	}
 	// Compose a key from essential context parts
 	return strings.Join([]string{
-		"v1", // version for future-proofing
+		fmt.Sprintf("v1:%d", generation),
 		temp,
 		p.TextDocument.URI,
 		fmt.Sprintf("%d:%d", p.Position.Line, len(left)),
