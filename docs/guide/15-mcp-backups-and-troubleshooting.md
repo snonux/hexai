@@ -106,8 +106,9 @@ hexai-mcp-server --prompts-dir "$HOME/hexai-prompts" \
   --slashcommand-dir "$HOME/.claude/commands" --sync-all
 ```
 
-Backfill forces sync on, requires a commands directory, and exports up to
-1,000 prompts, including built-ins. Normal startup does not automatically
+`--sync-all` requires a commands directory and enables sync for that run.
+It exports all prompts, including built-ins, one page at a time.
+Even with sync enabled, normal startup does not automatically
 backfill existing records. Sync failures during a mutation are logged while
 the saved prompt remains available through MCP; check both the data and the
 export log when an update appears in one place but not the other. Hand-edited
