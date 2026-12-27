@@ -3,6 +3,8 @@ package hexaicli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,15 @@ import (
 	"git.buetow.org/hexai/internal/appconfig"
 	"git.buetow.org/hexai/internal/llm"
 )
+
+func TestCLIResponseCacheRejectsLegacyZeroTemperature(t *testing.T) {
+	// Older clients keyed requests as zero while sending the provider default.
+	legacy := sha256.Sum256([]byte(`{"provider":"ollama","model":"m","messages":[],"temperature":0}`))
+	key := newCLIResponseCacheKey("ollama", "m", requestArgs{temperature: floatPtr(0)}, nil)
+	if fingerprint, ok := cliResponseCacheFingerprint(key); !ok || fingerprint == hex.EncodeToString(legacy[:]) {
+		t.Fatal("explicit zero must have a distinct fingerprint from a legacy cached default")
+	}
+}
 
 func TestCLIResponseCacheFingerprintChanges(t *testing.T) {
 	base := newCLIResponseCacheKey("openai", "gpt-4.1", requestArgs{maxTokens: 42}, []llm.Message{

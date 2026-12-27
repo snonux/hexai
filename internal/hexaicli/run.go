@@ -79,10 +79,12 @@ func buildCLIRequest(entry appconfig.SurfaceConfig, provider string, cfg appconf
 		opts = append(opts, llm.WithModel(entry.Model))
 	}
 	if temp, ok := cliTemperatureFromEntry(cfg, provider, entry, model); ok {
-		tempValue := temp
-		req.temperature = &tempValue
+		req.temperature = &temp
 		opts = append(opts, llm.WithTemperature(temp))
+	} else if profile, ok := llmutils.BuiltinProviderProfile(cfg, cfg.Provider); ok {
+		req.temperature = llm.DefaultTemperature(profile.Temperature)
 	}
+	req.temperature = llm.ModelTemperature(cfg.Provider, model, req.temperature)
 	req.model = model
 	req.options = opts
 	return req

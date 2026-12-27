@@ -38,7 +38,7 @@ func openRouterProviderFactory(cfg Config, keys ProviderKeys) (Client, error) {
 		cfg.OpenRouterBaseURL,
 		cfg.OpenRouterModel,
 		keys.OpenRouterAPIKey,
-		withDefaultTemperature(cfg.OpenRouterTemperature, 0.2),
+		DefaultTemperature(cfg.OpenRouterTemperature),
 		cfg.RequestTimeout,
 	), nil
 }

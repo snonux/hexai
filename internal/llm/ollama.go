@@ -58,7 +58,7 @@ func ollamaProviderFactory(cfg Config, keys ProviderKeys) (Client, error) {
 		cfg.OllamaBaseURL,
 		cfg.OllamaModel,
 		keys.OllamaAPIKey,
-		withDefaultTemperature(cfg.OllamaTemperature, 0.2),
+		DefaultTemperature(cfg.OllamaTemperature),
 		cfg.RequestTimeout,
 	), nil
 }
@@ -228,10 +228,8 @@ func buildOllamaRequest(o Options, messages []Message, defaultTemp *float64, str
 		req.Messages[i] = oaMessage(m)
 	}
 	optsMap := map[string]any{}
-	if o.Temperature != 0 {
-		optsMap["temperature"] = o.Temperature
-	} else if defaultTemp != nil {
-		optsMap["temperature"] = *defaultTemp
+	if temp := o.temperatureOr(defaultTemp); temp != nil {
+		optsMap["temperature"] = *temp
 	}
 	if o.MaxTokens > 0 {
 		optsMap["num_predict"] = o.MaxTokens

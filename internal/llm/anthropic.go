@@ -89,7 +89,7 @@ func anthropicProviderFactory(cfg Config, keys ProviderKeys) (Client, error) {
 		cfg.AnthropicBaseURL,
 		cfg.AnthropicModel,
 		keys.AnthropicAPIKey,
-		withDefaultTemperature(cfg.AnthropicTemperature, 0.2),
+		DefaultTemperature(cfg.AnthropicTemperature),
 		cfg.RequestTimeout,
 	), nil
 }
@@ -262,15 +262,7 @@ func buildAnthropicChatRequest(o Options, messages []Message, defaultModel strin
 	for i, m := range nonSystemMessages {
 		req.Messages[i] = anthropicMessage(m)
 	}
-	// Haiku requests must omit temperature, including configured defaults.
-	if !strings.Contains(strings.ToLower(req.Model), "haiku") {
-		if o.Temperature != 0 {
-			req.Temperature = &o.Temperature
-		} else if defaultTemp != nil {
-			t := *defaultTemp
-			req.Temperature = &t
-		}
-	}
+	req.Temperature = ModelTemperature("anthropic", req.Model, o.temperatureOr(defaultTemp))
 	if o.MaxTokens > 0 {
 		req.MaxTokens = o.MaxTokens
 	}

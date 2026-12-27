@@ -45,12 +45,13 @@ func responseCacheFromContext(ctx context.Context) responseCache {
 }
 
 type cliResponseCacheKey struct {
-	Provider    string        `json:"provider"`
-	BaseURL     string        `json:"base_url,omitempty"`
-	Model       string        `json:"model"`
-	Messages    []llm.Message `json:"messages"`
-	MaxTokens   int           `json:"max_tokens,omitempty"`
-	Temperature *float64      `json:"temperature,omitempty"`
+	Provider  string        `json:"provider"`
+	BaseURL   string        `json:"base_url,omitempty"`
+	Model     string        `json:"model"`
+	Messages  []llm.Message `json:"messages"`
+	MaxTokens int           `json:"max_tokens,omitempty"`
+	// Legacy "temperature":0 entries may have used a nonzero provider default.
+	Temperature *float64 `json:"effective_temperature,omitempty"`
 }
 
 type cliResponseCacheEntry struct {
