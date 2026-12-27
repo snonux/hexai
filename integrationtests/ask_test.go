@@ -256,8 +256,7 @@ type taskInfo struct {
 }
 
 var (
-	idFieldRx        = regexp.MustCompile(`ID:\s+(.+)`)
-	uuidFieldRx      = regexp.MustCompile(`UUID:\s+(.+)`)
+	idFieldRx        = regexp.MustCompile(`(?m)^ID:\s+(.+)`)
 	descFieldRx      = regexp.MustCompile(`Description:\s+(.+)`)
 	statusFieldRx    = regexp.MustCompile(`Status:\s+(.+)`)
 	startedFieldRx   = regexp.MustCompile(`Started:\s+(.+)`)
@@ -268,13 +267,10 @@ var (
 	uuidFormatRx     = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
-func parseTaskInfoText(output string, uuid string) taskInfo {
-	ti := taskInfo{UUID: uuid}
+func parseTaskInfoText(output string) taskInfo {
+	var ti taskInfo
 	if m := idFieldRx.FindStringSubmatch(output); len(m) > 1 {
 		ti.ID = strings.TrimSpace(m[1])
-	}
-	if m := uuidFieldRx.FindStringSubmatch(output); len(m) > 1 {
-		ti.UUID = strings.TrimSpace(m[1])
 	}
 	if m := descFieldRx.FindStringSubmatch(output); len(m) > 1 {
 		ti.Description = strings.TrimSpace(m[1])
@@ -309,7 +305,7 @@ func getTaskInfoFast(ctx context.Context, uuid string) (taskInfo, bool) {
 	if code != 0 {
 		return taskInfo{}, false
 	}
-	return parseTaskInfoText(stdout.String(), uuid), true
+	return parseTaskInfoText(stdout.String()), true
 }
 
 // getTaskInfoRaw returns the raw text output of ask info for a given UUID.
@@ -573,7 +569,8 @@ func TestFish(t *testing.T) {
 	for _, fragment := range []string{
 		"# Source with: ask fish | source",
 		"complete -c",
-		"complete-uuids",
+		"command $ask_bin complete-aliases",
+		"command $ask_bin $scope_prefix complete-aliases",
 		"annotate",
 		"delete",
 	} {
@@ -785,6 +782,26 @@ func TestAliasSelectorsAcrossUUIDCommands(t *testing.T) {
 	}
 }
 
+func seedAliasCacheForPruning(t *testing.T, cachePath string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
+		t.Fatalf("MkdirAll(%s): %v", cachePath, err)
+	}
+	now := time.Now().UTC()
+	expired := now.Add(-121 * 24 * time.Hour).Format(time.RFC3339)
+	recent := now.Add(-119 * 24 * time.Hour).Format(time.RFC3339)
+	seed := fmt.Sprintf(`{
+  "next_id": 37,
+  "entries": [
+    {"uuid": "expired-task", "alias": "z", "created_at": %[1]q, "last_accessed_at": %[1]q},
+    {"uuid": "recent-task", "alias": "00", "created_at": %[1]q, "last_accessed_at": %[2]q}
+  ]
+}`, expired, recent)
+	if err := os.WriteFile(cachePath, []byte(seed), 0o600); err != nil {
+		t.Fatalf("WriteFile(%s): %v", cachePath, err)
+	}
+}
+
 func TestAliasCachePrunesExpiredEntriesOlderThan120Days(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -798,33 +815,13 @@ func TestAliasCachePrunesExpiredEntriesOlderThan120Days(t *testing.T) {
 	defer deleteTask(ctx, uuid)
 
 	cachePath := aliasCachePath(t, cacheRoot)
-	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
-		t.Fatalf("MkdirAll(%s): %v", cachePath, err)
-	}
-	seed := `{
-  "next_id": 37,
-  "entries": [
-    {
-      "uuid": "expired-task",
-      "alias": "z",
-      "created_at": "2025-01-01T00:00:00Z",
-      "last_accessed_at": "2025-01-01T00:00:00Z"
-    }
-  ]
-}`
-	if err := os.WriteFile(cachePath, []byte(seed), 0o600); err != nil {
-		t.Fatalf("WriteFile(%s): %v", cachePath, err)
-	}
-
+	seedAliasCacheForPruning(t, cachePath)
 	stdout, stderr, code := runAsk(ctx, []string{"info", uuid})
 	if code != 0 {
 		t.Fatalf("info failed with code %d: stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
-	if strings.Contains(stdout.String(), "ID:          z\n") {
-		t.Fatalf("info output still contains pruned alias z: %q", stdout.String())
-	}
-	if !strings.Contains(stdout.String(), "ID:          01\n") {
-		t.Fatalf("info output did not allocate the next monotonic alias 01: %q", stdout.String())
+	if parseTaskInfoText(stdout.String()).ID != "10" {
+		t.Fatalf("info output did not allocate the next v2 alias 10: %q", stdout.String())
 	}
 
 	data, err := os.ReadFile(cachePath)
@@ -833,6 +830,9 @@ func TestAliasCachePrunesExpiredEntriesOlderThan120Days(t *testing.T) {
 	}
 	if strings.Contains(string(data), "expired-task") {
 		t.Fatalf("expired cache entry was not pruned: %s", string(data))
+	}
+	if !strings.Contains(string(data), "recent-task") {
+		t.Fatalf("recently accessed cache entry was pruned: %s", data)
 	}
 	if !strings.Contains(string(data), `"next_id": 38`) {
 		t.Fatalf("cache next_id was not advanced after pruning and allocation: %s", string(data))

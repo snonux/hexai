@@ -50,9 +50,9 @@ func TestAddReturnsAlias(t *testing.T) {
 	}
 	defer deleteTask(ctx, uuid)
 
-	info, ok := getTaskInfoFast(ctx, uuid)
-	if !ok {
-		t.Fatalf("ask info %q failed after add", uuid)
+	info, err := getTaskInfoJSON(ctx, "", id)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	if id == "" {
@@ -96,12 +96,7 @@ func TestAddWithDependsModifier(t *testing.T) {
 		"add",
 		"+integrationtest",
 		"depends:" + dep1Alias + "," + dep2Alias,
-		"integration",
-		"test",
-		"task",
-		"with",
-		"inline",
-		"depends",
+		"integration", "test", "task", "with", "inline", "depends",
 	})
 	if code != 0 {
 		t.Fatalf("ask add with depends modifier failed with code %d: stdout=%s stderr=%s", code, stdout.String(), stderr.String())
@@ -113,13 +108,17 @@ func TestAddWithDependsModifier(t *testing.T) {
 	}
 	defer deleteTask(ctx, uuid)
 
-	raw, ok := getTaskInfoRaw(ctx, uuid)
-	if !ok {
-		t.Fatalf("raw info for created task %s failed", uuid)
+	info, err := getTaskInfoJSON(ctx, "", uuid)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(raw, dep1Alias+" ("+dep1UUID+")") || !strings.Contains(raw, dep2Alias+" ("+dep2UUID+")") {
-		t.Fatalf("created task info missing formatted dependencies: %s", raw)
+	want := []string{dep1UUID, dep2UUID}
+	slices.Sort(want)
+	slices.Sort(info.Depends)
+	if !slices.Equal(info.Depends, want) {
+		t.Fatalf("dependency UUIDs = %v, want %v", info.Depends, want)
 	}
+	assertDependencyAliases(t, ctx, uuid, dep1Alias, dep2Alias)
 }
 
 func TestList(t *testing.T) {
@@ -253,17 +252,17 @@ func TestInfoShowsAllDependencies(t *testing.T) {
 		t.Fatalf("dep add for first dependency failed with code %d: stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
 
+	alias1 := mustTaskAlias(t, ctx, dependency1)
+	alias2 := mustTaskAlias(t, ctx, dependency2)
+	assertDependencyAliases(t, ctx, dependent, alias1, alias2)
+}
+
+func assertDependencyAliases(t *testing.T, ctx context.Context, dependent string, wantDepends ...string) {
+	t.Helper()
 	ti, ok := getTaskInfoFast(ctx, dependent)
 	if !ok {
 		t.Fatalf("info failed for task with dependencies")
 	}
-	if len(ti.Depends) != 2 {
-		t.Fatalf("info dependencies count = %d, want 2: %+v", len(ti.Depends), ti.Depends)
-	}
-
-	alias1 := mustTaskAlias(t, ctx, dependency1)
-	alias2 := mustTaskAlias(t, ctx, dependency2)
-	wantDepends := []string{alias1, alias2}
 	slices.Sort(wantDepends)
 	if !slices.Equal(ti.Depends, wantDepends) {
 		t.Fatalf("info dependencies = %+v, want %+v", ti.Depends, wantDepends)

@@ -32,22 +32,34 @@ func createTaskInScope(ctx context.Context, scopePrefix, desc string) (taskInfo,
 		return taskInfo{}, fmt.Errorf("could not extract task ID from ask add output: %s", stdout.String())
 	}
 
-	info, ok := getTaskInfoInScope(ctx, scopePrefix, id)
-	if !ok {
-		return taskInfo{}, fmt.Errorf("could not resolve task ID %q after ask %s add", id, scopePrefix)
+	info, err := getTaskInfoJSON(ctx, scopePrefix, id)
+	if err != nil {
+		return taskInfo{}, err
 	}
-	if info.UUID == "" {
-		return taskInfo{}, fmt.Errorf("ask %s info %q did not return a UUID", scopePrefix, id)
+	if info.ID != id || info.Description != desc {
+		return taskInfo{}, fmt.Errorf("ask %s info %q returned ID %q and description %q, want %q", scopePrefix, id, info.ID, info.Description, desc)
 	}
 	return info, nil
 }
 
-func getTaskInfoInScope(ctx context.Context, scopePrefix, selector string) (taskInfo, bool) {
-	stdout, _, code := runAsk(ctx, scopedAskArgs(scopePrefix, "info", selector))
+func getTaskInfoJSON(ctx context.Context, scopePrefix, selector string) (taskInfo, error) {
+	args := scopedAskArgs(scopePrefix, "info", selector, "--json")
+	stdout, stderr, code := runAsk(ctx, args)
 	if code != 0 {
-		return taskInfo{}, false
+		return taskInfo{}, fmt.Errorf("ask %v failed (code %d): %s", args, code, stderr.String())
 	}
-	return parseTaskInfoText(stdout.String(), selector), true
+	var tasks []taskInfo
+	if err := json.Unmarshal(stdout.Bytes(), &tasks); err != nil {
+		return taskInfo{}, fmt.Errorf("parse ask %v: %w", args, err)
+	}
+	if len(tasks) != 1 {
+		return taskInfo{}, fmt.Errorf("expected one task from ask %v, got %d", args, len(tasks))
+	}
+	info := tasks[0]
+	if !uuidFormatRx.MatchString(info.UUID) || info.ID == "" || uuidFormatRx.MatchString(info.ID) {
+		return taskInfo{}, fmt.Errorf("expected UUID and alias from ask %v, got %s", args, stdout.String())
+	}
+	return info, nil
 }
 
 func exportTaskByUUID(ctx context.Context, uuid string) (askcli.TaskExport, error) {
@@ -196,8 +208,9 @@ func TestNoAgentSelectorCommandsUseScopedTasks(t *testing.T) {
 			if scopedCode != 0 {
 				t.Fatalf("ask %s info failed with code %d: stdout=%s stderr=%s", prefix, scopedCode, stdout.String(), scopedStderr.String())
 			}
-			if !strings.Contains(stdout.String(), "UUID:        "+info.UUID) {
-				t.Fatalf("ask %s info output missing UUID %q: %s", prefix, info.UUID, stdout.String())
+			got := parseTaskInfoText(stdout.String())
+			if got.ID != info.ID || got.Description != desc || strings.Contains(stdout.String(), info.UUID) {
+				t.Fatalf("ask %s info should show alias %q and description %q without UUID: %s", prefix, info.ID, desc, stdout.String())
 			}
 		})
 	}
