@@ -3,13 +3,74 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
+
+func TestAtomicInstallBinary(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		copyFails  bool
+	}{
+		{"replace existing binary", "new", false},
+		{"cannot copy directory", "old", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src, dir := t.TempDir(), t.TempDir()
+			if !tc.copyFails {
+				src = filepath.Join(src, "tool")
+				if err := os.WriteFile(src, []byte("new"), 0o751); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dst := filepath.Join(dir, filepath.Base(src))
+			if err := os.WriteFile(dst, []byte("old"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			err := atomicInstallBinary(src, dir)
+			if tc.copyFails {
+				if !errors.Is(err, syscall.EISDIR) {
+					t.Fatalf("want directory copy error, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			} else {
+				checkInstallMode(t, src, dst)
+			}
+
+			data, err := os.ReadFile(dst)
+			if err != nil || string(data) != tc.want {
+				t.Fatalf("read destination got %q, %v, want %q", data, err, tc.want)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil || len(entries) != 1 {
+				t.Fatalf("expected only the destination, got %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+func checkInstallMode(t *testing.T, src, dst string) {
+	t.Helper()
+	from, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to, err := os.Stat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := to.Mode().Perm(), from.Mode().Perm(); got != want {
+		t.Fatalf("installed permissions %o, want %o", got, want)
+	}
+}
 
 func TestMissingCoverageHint(t *testing.T) {
 	dir := t.TempDir()
