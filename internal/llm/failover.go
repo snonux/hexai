@@ -148,7 +148,9 @@ func CodeCompletion(ctx context.Context, targets []Target, prompt, suffix string
 		if err == nil {
 			return suggestions, target, nil
 		}
-		if !ShouldFailover(ctx, err) {
+		// A caller trying one target at a time needs the original error
+		// to decide whether to retry with another target's temperature.
+		if len(targets) == 1 || !ShouldFailover(ctx, err) {
 			return nil, target, err
 		}
 		failures = append(failures, targetFailure(target, err))
