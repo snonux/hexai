@@ -32,17 +32,18 @@ type Server struct {
 	statusSink   StatusSink
 	exited       atomic.Bool
 	inflight     sync.WaitGroup // tracks background goroutines (inline prompt, chat, etc.)
-	// mu protects docs, cfg, logContext, configStore, configLoadOpts,
+	// mu protects docs, cfg, configGeneration, logContext, configStore, configLoadOpts,
 	// ignoreChecker, statusSink and nextID; ApplyOptions may replace them
 	// at runtime, so read them through the getters below.
 	// It is never held while completionState.stateMu (owned by the completion
 	// service) is held, and vice versa, so there is no lock ordering concern
 	// between them.
-	mu          sync.RWMutex
-	docs        map[string]*document
-	logContext  bool
-	configStore *runtimeconfig.Store
-	cfg         appconfig.App
+	mu               sync.RWMutex
+	docs             map[string]*document
+	logContext       bool
+	configStore      *runtimeconfig.Store
+	cfg              appconfig.App
+	configGeneration uint64
 	codeActionSubsystem
 	llmStatsSubsystem
 	// chat and completion own the two large feature subsystems that were
@@ -174,6 +175,7 @@ func (s *Server) applyOptions(opts ServerOptions) {
 		s.statusSink = opts.StatusSink
 	}
 	s.llmClientRegistry.applyOptions(opts.Client, s.cfg.Provider)
+	s.configGeneration++
 }
 
 // ApplyOptions updates the server's configuration at runtime.
