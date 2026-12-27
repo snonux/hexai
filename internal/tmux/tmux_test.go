@@ -4,6 +4,9 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -263,6 +266,60 @@ func TestSplitRun_AssemblesArgs(t *testing.T) {
 		t.Fatalf("expected last arg to be joined command string, got %q", last)
 	}
 	_ = os.Unsetenv("TMUX")
+}
+
+func writePopupCommand(t *testing.T, dir, name, script string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPopupRun_LaunchesActionChild(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("PATH", dir)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Execute the single shell command following the ten popup arguments.
+	writePopupCommand(t, dir, "tmux", `printf '%s\n' "$@" > popup.args
+exec /bin/sh -c "${11}"`)
+	writePopupCommand(t, dir, "hexai-tmux-action", `printf '%s\n' "$@" > child.args`)
+	opts := PopupOpts{Target: "%3", Width: " 80% ", Height: " 40 "}
+	argv := []string{"hexai-tmux-action", "-ui-child", "-infile", "user's input.txt", "-outfile", "my reply.txt"}
+	if err := PopupRun(opts, argv); err != nil {
+		t.Fatal(err)
+	}
+
+	popup, err := os.ReadFile("popup.args")
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Split(strings.TrimSuffix(string(popup), "\n"), "\n")
+	want := []string{"display-popup", "-E", "-d", cwd, "-t", "%3", "-w", "80%", "-h", "40"}
+	if len(args) != len(want)+1 || !slices.Equal(args[:len(want)], want) {
+		t.Fatalf("tmux arguments = %q, want %q followed by one command", args, want)
+	}
+	child, err := os.ReadFile("child.args")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Join(argv[1:], "\n") + "\n"; string(child) != want {
+		t.Fatalf("child arguments = %q, want %q", child, want)
+	}
+}
+
+func TestPopupRun_PropagatesExitError(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	writePopupCommand(t, dir, "tmux", "exit 17")
+	err := PopupRun(PopupOpts{}, []string{"hexai-tmux-action", "-ui-child"})
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 17 {
+		t.Fatalf("PopupRun error = %v, want exit status 17", err)
+	}
 }
 
 func TestAvailable(t *testing.T) {
