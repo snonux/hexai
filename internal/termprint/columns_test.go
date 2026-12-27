@@ -2,9 +2,22 @@ package termprint
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"strings"
 	"testing"
 )
+
+type shortWriter struct{}
+
+func (shortWriter) Write(p []byte) (int, error) { return len(p) - 1, nil }
+
+func TestColumnShortWrite(t *testing.T) {
+	cp := NewColumnPrinter(shortWriter{}, []string{"test"}, nil)
+	if _, err := io.WriteString(cp.Writer(0), "reply\n"); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("short write returned %v", err)
+	}
+}
 
 func TestNewColumnPrinter(t *testing.T) {
 	t.Run("returns nil when no columns are configured", func(t *testing.T) {
@@ -136,7 +149,9 @@ func TestWriteAndFlush(t *testing.T) {
 		t.Fatalf("partial[1] = %q, want %q", got, "next")
 	}
 
-	cp.Flush(1)
+	if err := cp.Flush(1); err != nil {
+		t.Fatal(err)
+	}
 
 	got := buf.String()
 	if !strings.Contains(got, "alphabeta") {
@@ -160,7 +175,9 @@ func TestWriteLineToPadsAndTruncates(t *testing.T) {
 	buf := &bytes.Buffer{}
 	cp := &ColumnPrinter{columns: 1, colWidth: 4}
 
-	cp.writeLineTo(buf, []string{"abcdef"})
+	if err := cp.writeLineTo(buf, []string{"abcdef"}); err != nil {
+		t.Fatal(err)
+	}
 
 	if got, want := buf.String(), "abc…\n"; got != want {
 		t.Fatalf("writeLineTo() = %q, want %q", got, want)

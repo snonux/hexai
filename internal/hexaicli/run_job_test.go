@@ -91,3 +91,56 @@ func TestLoadConfigFromContextReusesPreloadedConfig(t *testing.T) {
 		t.Fatal("unexpected preloaded config")
 	}
 }
+
+type rejectOutput struct {
+	calls int
+	err   error
+}
+
+func (w *rejectOutput) Write([]byte) (int, error) {
+	w.calls++
+	if w.calls > 1 {
+		return 0, errors.New("unexpected additional write")
+	}
+	return 0, w.err
+}
+
+func TestCLIStdoutFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		count int
+		last  string
+	}{
+		{"stream", 1, "end"},
+		{"comparison write", 2, "end\n"},
+		{"comparison flush", 2, "end"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("XDG_CACHE_HOME", t.TempDir())
+			jobs := []cliJob{
+				{entry: appconfig.SurfaceConfig{Provider: "openai", Model: "one"}},
+				{index: 1, entry: appconfig.SurfaceConfig{Provider: "ollama", Model: "two"}},
+			}
+			factory := func(cfg appconfig.App) (llm.Client, error) {
+				return &fakeStreamer{fakeClient: fakeClient{name: cfg.Provider}, chunks: []string{"start-", tc.last}}, nil
+			}
+			stdout := &rejectOutput{err: errors.New("output full")}
+			var stderr, retry bytes.Buffer
+			msgs := buildMessages("test output")
+			err := runCLIJobs(t.Context(), jobs[:tc.count], msgs, "", stdout, &stderr, factory, nil)
+			if !errors.Is(err, stdout.err) || stdout.calls != 1 {
+				t.Errorf("stdout error = %v after %d writes, want first error and no retry", err, stdout.calls)
+			}
+			if strings.Contains(stderr.String(), "done provider=") || strings.Contains(stderr.String(), "cache hit") {
+				t.Errorf("reported success after failed write: %q", stderr.String())
+			}
+			stderr.Reset()
+			if err := runCLIJobs(t.Context(), jobs[:tc.count], msgs, "", &retry, &stderr, factory, nil); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Count(retry.String(), "start-end") != tc.count || (tc.count == 1 && strings.Contains(stderr.String(), "cache hit")) {
+				t.Errorf("unexpected retry output %q, stderr %q", retry.String(), stderr.String())
+			}
+		})
+	}
+}

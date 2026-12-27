@@ -160,7 +160,20 @@ func buildCLIChatTargets(plans []cliTargetPlan, factory cliClientFactory) ([]llm
 // holds back leading whitespace, so failover stays clean without buffering
 // the whole response.
 func runCLIWithFailover(ctx context.Context, targets []llm.Target, msgs []llm.Message, onStart func(llm.Target), out io.Writer) (llm.Target, error) {
-	return llm.StreamNotify(ctx, targets, msgs, onStart, func(delta string) { _, _ = io.WriteString(out, delta) })
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var writeErr error
+	target, err := llm.StreamNotify(ctx, targets, msgs, onStart, func(delta string) {
+		if writeErr == nil {
+			if _, writeErr = io.WriteString(out, delta); writeErr != nil {
+				cancel()
+			}
+		}
+	})
+	if writeErr != nil {
+		return target, writeErr
+	}
+	return target, err
 }
 
 func writeCLIChatSummary(ctx context.Context, target llm.Target, model string, msgs []llm.Message, output string, errw io.Writer) stats.Snapshot {

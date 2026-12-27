@@ -230,9 +230,12 @@ func TestExecuteCLIJobs_MultiProviderHeaderUsesStderr(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	results, printer := executeCLIJobs(context.Background(), jobs, buildMessages("hello"), "hello", &stdout, &stderr, false, clientFactory, nil)
-	if printer == nil {
-		t.Fatalf("expected column printer for multi-provider run")
+	results, err := executeCLIJobs(context.Background(), jobs, buildMessages("hello"), "hello", &stdout, &stderr, false, clientFactory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout.String(), " │ ") {
+		t.Fatalf("expected column output for multi-provider run: %q", stdout.String())
 	}
 	if len(results) != 2 || results[0] == nil || results[1] == nil {
 		t.Fatalf("expected results for both jobs, got %#v", results)
