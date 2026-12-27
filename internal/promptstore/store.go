@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 
@@ -308,6 +309,10 @@ func (s *JSONLStore) loadAllPrompts() ([]Prompt, error) {
 			fmt.Fprintf(os.Stderr, "warning: skipping user prompt '%s' - conflicts with built-in\n", p.Name)
 			continue
 		}
+		// Callers can edit returned prompts without changing the cached slices.
+		p.Tags = slices.Clone(p.Tags)
+		p.Arguments = slices.Clone(p.Arguments)
+		p.Messages = slices.Clone(p.Messages)
 		allPrompts = append(allPrompts, p)
 	}
 
