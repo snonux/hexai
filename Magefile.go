@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -335,67 +336,60 @@ func DevInstall() error {
 	return sh.RunV("go", "install", "github.com/golangci/golangci-lint/cmd/golangci-lint@latest")
 }
 
+func coverageExceptions() []string {
+	except := []string{"/cmd/"}
+	for _, p := range strings.Split(os.Getenv("HEXAI_COVER_EXCEPT"), ",") {
+		if s := strings.TrimSpace(p); s != "" {
+			except = append(except, s)
+		}
+	}
+	return except
+}
+
+func runCoverageTest(pkg, prof string) error {
+	if err := os.Remove(prof); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove old profile for %s: %w", pkg, err)
+	}
+	out, err := sh.Output("go", "test", "-covermode=count", "-coverprofile", prof, pkg)
+	if err != nil {
+		return fmt.Errorf("go test failed for %s: %w\n%s", pkg, err, out)
+	}
+	return nil
+}
+
 // CoverCheck enforces minimum per-package coverage.
 // Exceptions: any package whose import path contains "/cmd/" and any substring
 // provided via HEXAI_COVER_EXCEPT (comma-separated).
 func CoverCheck() error {
-	except := []string{"/cmd/"}
-	if v := strings.TrimSpace(os.Getenv("HEXAI_COVER_EXCEPT")); v != "" {
-		parts := strings.Split(v, ",")
-		for _, p := range parts {
-			if s := strings.TrimSpace(p); s != "" {
-				except = append(except, s)
-			}
-		}
-	}
+	except := coverageExceptions()
 	list, err := sh.Output("go", "list", "./...")
 	if err != nil {
 		return err
 	}
-	pkgs := strings.Split(strings.TrimSpace(list), "\n")
 	mod := modulePathGuess()
-	_ = os.MkdirAll("docs/coverage", 0o755)
+	if err := os.MkdirAll("docs/coverage", 0o755); err != nil {
+		return err
+	}
 	type res struct {
 		pkg   string
 		total float64
 	}
 	var all, bad []res
-	for _, pkg := range pkgs {
-		if pkg == "" {
-			continue
-		}
-		skip := false
-		for _, ex := range except {
-			if strings.Contains(pkg, ex) {
-				skip = true
-				break
-			}
-		}
-		if skip {
+	for _, pkg := range strings.Fields(list) {
+		if slices.ContainsFunc(except, func(ex string) bool { return strings.Contains(pkg, ex) }) {
 			continue
 		}
 		safe := strings.ReplaceAll(strings.TrimPrefix(pkg, mod), "/", "_")
-		if safe == pkg {
-			if i := strings.LastIndex(pkg, "/"); i >= 0 {
-				safe = pkg[i+1:]
-			}
-		}
 		prof := filepath.Join("docs", "coverage", safe+".out")
-		// Per-package run; ignore errors to allow packages without tests
-		_, _ = sh.Output("go", "test", "-covermode=count", "-coverprofile", prof, pkg)
+		if err := runCoverageTest(pkg, prof); err != nil {
+			return err
+		}
 		if profileHasNoStatements(prof) {
-			// A package of constants or types only has nothing to cover; go tool
-			// cover reports 0.0% for it whatever its tests do, so it would fail
-			// the gate forever. A missing profile (tests that do not build) is
-			// not skipped and still counts as 0%.
+			// A package of constants or types only has nothing to cover.
 			fmt.Printf("- %s: no statements, skipped\n", pkg)
 			continue
 		}
-		// Read total
-		total, ok := totalCoveragePercent(prof)
-		if !ok {
-			total = 0
-		}
+		total, _ := totalCoveragePercent(prof) // Missing or malformed profiles count as 0%.
 		all = append(all, res{pkg, total})
 		if total < coverageThreshold {
 			bad = append(bad, res{pkg, total})
