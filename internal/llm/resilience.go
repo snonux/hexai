@@ -121,14 +121,10 @@ func shouldRetryStatus(status int) bool {
 	return status == http.StatusTooManyRequests || status >= 500
 }
 
-// isContextCancel reports whether err represents the caller's context being
-// cancelled or deadlined. Such errors are client-side conditions, not upstream
-// health signals, so they must not count against the shared circuit breaker:
-// otherwise a few user aborts (e.g. the editor cancelling an in-flight
-// completion/chat) would trip the breaker open and reject all LLM HTTP calls
-// (errCircuitOpen) for every feature during the cooldown window.
-func isContextCancel(err error) bool {
-	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+// An HTTP client timeout also wraps context.DeadlineExceeded. Only the
+// caller's own context can tell us whether its deadline has expired.
+func isContextCancel(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.Canceled)
 }
 
 // doJSONRequestResilient wraps doJSONRequestOnce with retry-with-backoff and a
@@ -172,7 +168,7 @@ func doJSONRequestResilient(ctx context.Context, httpClient *http.Client, url st
 				// A non-nil wait result means the context was cancelled/deadlined
 				// during the backoff wait. That is a client-side condition, not an
 				// upstream health signal, so it must not count against the breaker.
-				if !isContextCancel(werr) && ctx.Err() == nil {
+				if !isContextCancel(ctx, werr) {
 					breaker.recordFailure()
 				}
 				return nil, werr
@@ -193,7 +189,7 @@ func doJSONRequestResilient(ctx context.Context, httpClient *http.Client, url st
 // This is intentional — a client abort is not health data — and the next
 // non-cancelled failing call will still trip the breaker.
 func finishExhausted(ctx context.Context, breaker *circuitBreaker, lastErr error, url string, attempts int) error {
-	if isContextCancel(lastErr) || ctx.Err() != nil {
+	if isContextCancel(ctx, lastErr) {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

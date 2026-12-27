@@ -33,8 +33,8 @@ func (e *HTTPError) StatusCode() int { return e.Status }
 // ShouldFailover reports whether an upstream failure is suitable for a
 // configured fallback target. User cancellation and invalid requests are not
 // failover conditions.
-func ShouldFailover(err error) bool {
-	if err == nil || isContextCancel(err) {
+func ShouldFailover(ctx context.Context, err error) bool {
+	if err == nil || isContextCancel(ctx, err) {
 		return false
 	}
 	if errors.Is(err, errCircuitOpen) {
@@ -42,9 +42,8 @@ func ShouldFailover(err error) bool {
 	}
 	var httpErr *HTTPError
 	if errors.As(err, &httpErr) {
-		return httpErr.Status == 429 || httpErr.Status >= 500 ||
-			(httpErr.Status == 402 && containsQuotaLanguage(httpErr.Message)) ||
-			(httpErr.Status == 403 && containsQuotaLanguage(httpErr.Message))
+		return shouldRetryStatus(httpErr.Status) ||
+			((httpErr.Status == 402 || httpErr.Status == 403) && containsQuotaLanguage(httpErr.Message))
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) {

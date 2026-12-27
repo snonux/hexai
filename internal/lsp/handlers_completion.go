@@ -593,7 +593,7 @@ func nativeCodeCompletion(ctx context.Context, cfg appconfig.App, spec requestSp
 		tempVal = val
 	}
 	suggestions, target, err := llm.CodeCompletion(ctx, targets[:1], prompt, after, 1, "", tempVal)
-	if err != nil && llm.ShouldFailover(err) && len(targets) > 1 {
+	if err != nil && llm.ShouldFailover(ctx, err) && len(targets) > 1 {
 		fallback := targets[1]
 		fallbackTemp := 0.0
 		if value, ok := chooseSurfaceTemperature(cfg, appconfig.SurfaceConfig{Provider: fallback.Name, Model: fallback.Model}, fallback.Name, fallback.Model); ok {
